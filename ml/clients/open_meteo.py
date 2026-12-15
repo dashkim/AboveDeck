@@ -82,12 +82,15 @@ class OpenMeteoClient:
         run: str | None = None,
         models: str = "best_match",
         fetched_at: datetime | None = None,
+        hourly_variables: list[str] | None = None,
     ) -> list[WeatherSnapshot]:
+        variables = list(hourly_variables or HOURLY_VARIABLES)
         params: dict[str, Any] = {
             "latitude": lat,
             "longitude": lon,
-            "hourly": ",".join(HOURLY_VARIABLES),
+            "hourly": ",".join(variables),
             "timezone": "UTC",
+            "wind_speed_unit": "ms",
             "models": models,
         }
         if start_date and end_date:
@@ -161,13 +164,21 @@ class OpenMeteoClient:
         forecast_days: int = 7,
         fetched_at: datetime | None = None,
         models: str = "best_match",
+        hourly_variables: list[str] | None = None,
     ) -> list[list[WeatherSnapshot]]:
         if not locations:
             return []
+        variables = list(hourly_variables or HOURLY_VARIABLES)
         if len(locations) == 1:
             return [
-                self.fetch_forecast(
-                    locations[0][0], locations[0][1], forecast_days=forecast_days
+                self.fetch_hourly(
+                    locations[0][0],
+                    locations[0][1],
+                    kind="forecast",
+                    forecast_days=forecast_days,
+                    fetched_at=fetched_at or datetime.now(timezone.utc),
+                    models=models,
+                    hourly_variables=variables,
                 )
             ]
 
@@ -175,8 +186,9 @@ class OpenMeteoClient:
         params: dict[str, Any] = {
             "latitude": ",".join(str(lat) for lat, _ in locations),
             "longitude": ",".join(str(lon) for _, lon in locations),
-            "hourly": ",".join(HOURLY_VARIABLES),
+            "hourly": ",".join(variables),
             "timezone": "UTC",
+            "wind_speed_unit": "ms",
             "models": models,
             "forecast_days": forecast_days,
         }

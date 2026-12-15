@@ -5,11 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from ml.inversion.cloud_base import (
-    dewpoint_depression,
-    estimate_cloud_base_m,
-    surface_elevation_for_lcl,
-)
+from ml.inversion.cloud_base import dewpoint_depression
 from ml.inversion.definition import assess_inversion
 
 
@@ -39,18 +35,6 @@ def build_features(
     if valid_at.tzinfo is None:
         valid_at = valid_at.replace(tzinfo=timezone.utc)
 
-    surface_m = surface_elevation_for_lcl(
-        elevation_m,
-        forecast_elevation_m=forecast_elevation_m,
-        prominence_m=prominence_m,
-    )
-    cloud_base_m = estimate_cloud_base_m(
-        temp_c=temp_c,
-        dewpoint_c=dewpoint_c,
-        elevation_m=surface_m,
-        observed_ceiling_m=observed_ceiling_m,
-        cloud_cover_low=cloud_cover_low,
-    )
     assessment = assess_inversion(
         elevation_m=elevation_m,
         temp_c=temp_c,
@@ -59,6 +43,7 @@ def build_features(
         rh=rh,
         wind_ms=wind_ms,
         cloud_cover_low=cloud_cover_low,
+        cloud_cover_mid=cloud_cover_mid,
         observed_ceiling_m=observed_ceiling_m,
         lead_hours=lead_hours,
         has_observation=has_observation,
@@ -91,7 +76,7 @@ def build_features(
         "lead_hours": lead_hours,
         "dewpoint_depression": dewpoint_depression(temp_c, dewpoint_c),
         "valley_temp_delta": valley_delta,
-        "estimated_cloud_base_m": cloud_base_m,
+        "estimated_cloud_base_m": assessment.cloud_base_m,
         "margin_m": assessment.margin_m,
         "stability_index": assessment.stability_index,
         "above_cloud_prob_rules": assessment.above_cloud_prob,

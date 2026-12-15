@@ -36,7 +36,8 @@ def parse_bbox(bbox: str) -> tuple[float, float, float, float]:
 async def refresh_predictions(
     bbox: str = Query(..., description="west,south,east,north"),
     date: date = Query(..., description="ISO date for predictions"),
-    limit: int = Query(80, ge=1, le=200, description="Max peaks to refresh"),
+    limit: int = Query(200, ge=1, le=500, description="Max peaks to refresh"),
+    force: bool = Query(False, description="Re-fetch weather even if this date is already scored"),
     _settings=Depends(require_db),
     session: AsyncSession = Depends(get_session),
 ) -> RefreshResponse:
@@ -68,7 +69,7 @@ async def refresh_predictions(
     ]
     try:
         refreshed = await refresh_peak_forecasts(
-            session, locations, date, max_peaks=limit
+            session, locations, date, max_peaks=limit, force=force
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Weather fetch failed: {exc}") from exc

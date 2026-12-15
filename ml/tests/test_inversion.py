@@ -42,6 +42,7 @@ def test_assess_inversion_with_observed_ceiling():
     assert result.above_cloud is True
     assert result.inversion_present is True
     assert result.margin_m == 800.0
+    assert result.confidence == "high"
 
 
 def test_estimate_cloud_base_prefers_observation():
@@ -54,29 +55,38 @@ def test_estimate_cloud_base_prefers_observation():
     assert obs == 900.0
 
 
-def test_assess_inversion_lcl_uses_surface_not_summit():
-    """Humid LCL at summit used to cap prob near 0.48; surface anchor allows high scores."""
-    capped_style = assess_inversion(
-        elevation_m=2500.0,
-        temp_c=5.0,
-        dewpoint_c=4.9,
-        rh=95.0,
-        wind_ms=2.0,
-        cloud_cover_low=80.0,
-        forecast_elevation_m=2500.0,
-        prominence_m=None,
-    )
-    # Default valley drop when forecast is on the summit → still above deck.
-    assert capped_style.above_cloud_prob > 0.85
+def test_surface_elevation_is_the_thermometer():
+    assert surface_elevation_for_lcl(3424, forecast_elevation_m=3319, prominence_m=2340) == 3319
+    assert surface_elevation_for_lcl(2000) == 2000
 
-    with_grid = assess_inversion(
+
+def test_summit_reading_stays_on_the_summit():
+    """Saturated air at summit elevation is the summit in cloud, not a valley deck."""
+    on_summit = assess_inversion(
         elevation_m=2500.0,
         temp_c=5.0,
         dewpoint_c=4.9,
         rh=95.0,
         wind_ms=2.0,
         cloud_cover_low=80.0,
+        cloud_cover_mid=10.0,
+        forecast_elevation_m=2500.0,
+    )
+    assert on_summit.above_cloud_prob < 0.35
+    assert on_summit.above_cloud is False
+
+
+def test_valley_airmass_scores_a_high_peak():
+    valley = assess_inversion(
+        elevation_m=2500.0,
+        temp_c=5.0,
+        dewpoint_c=4.9,
+        rh=95.0,
+        wind_ms=2.0,
+        cloud_cover_low=80.0,
+        cloud_cover_mid=10.0,
         forecast_elevation_m=1000.0,
     )
-    assert with_grid.above_cloud_prob > 0.95
+    assert valley.above_cloud_prob > 0.85
+    assert valley.above_cloud is True
     assert surface_elevation_for_lcl(2500.0, forecast_elevation_m=1000.0) == 1000.0

@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     cors_origins: str = DEFAULT_CORS_ORIGINS
     cors_origin_regex: str = CORS_ORIGIN_REGEX
     # Status-page override for on-demand forecast cache / nightly trigger.
-    admin_override_password: str = "smae"
+    admin_override_password: str = "smae" # Figure is you've made it this far, you've earned it. Have fun refreshing the page.
     github_token: str | None = None
     github_repo: str = "dashkim/AboveDeck"
     github_workflow_file: str = "nightly-pipeline.yml"

@@ -78,7 +78,7 @@
     <section class="flex min-h-0 flex-col lg:w-[44%] xl:w-[40%] lg:border-r lg:border-viridis-600/10">
       <div class="shrink-0 px-5 py-5 lg:px-6">
         <h1 class="text-2xl font-bold tracking-tight text-viridis-900 sm:text-3xl">Where to get above the clouds</h1>
-        <p class="mt-1 text-sm text-slate-500">Oregon &amp; Washington · ranked by above-cloud probability</p>
+        <p class="mt-1 text-sm text-slate-500">Oregon &amp; Washington · sunrise window, ranked by above-cloud probability</p>
         <p id="best-pick" class="mt-2 text-sm font-medium text-viridis-800">Scanning peaks in view…</p>
         <div id="day-pills" class="mt-4 flex flex-wrap items-center gap-2">
           <button type="button" data-day-offset="0" class="day-pill rounded-full bg-viridis-600 px-4 py-1.5 text-sm font-medium text-white shadow-sm">Today</button>
@@ -144,6 +144,19 @@
       return VIRIDIS[idx];
     }
 
+    function formatSunriseWindow(startIso, endIso) {
+      if (!startIso) return '';
+      const fmt = (iso) => new Date(iso).toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        timeZone: 'America/Los_Angeles',
+      });
+      const startLabel = fmt(startIso);
+      const endLabel = endIso ? fmt(endIso) : startLabel;
+      if (!startLabel || startLabel === 'Invalid Date') return '';
+      if (startLabel === endLabel) return `Sunrise ${startLabel}`;
+      return `Sunrise ${startLabel}–${endLabel}`;
+    }
+
     function strengthLabel(strength) {
       const labels = { excellent: 'Excellent', strong: 'Strong', possible: 'Possible', none: 'None' };
       return labels[strength] || 'Unknown';
@@ -193,7 +206,8 @@
         el.textContent = `Highest in view: ${best.name} · ${formatElevationFt(best.elevation_m)}`;
         return;
       }
-      el.textContent = `Best in view: ${best.name} · ${pct}% · ${strengthLabel(best.inversion_strength)}`;
+      const sunrise = formatSunriseWindow(best.best_window_start, best.best_window_end);
+      el.textContent = `Best in view: ${best.name} · ${pct}% · ${strengthLabel(best.inversion_strength)}${sunrise ? ` · ${sunrise}` : ''}`;
     }
 
     function currentBboxKey() {
@@ -240,6 +254,8 @@
             above_cloud_prob: peak.above_cloud_prob || 0,
             inversion_strength: peak.inversion_strength || 'none',
             confidence: peak.confidence || 'low',
+            best_window_start: peak.best_window_start || '',
+            best_window_end: peak.best_window_end || '',
           },
         })),
       };
@@ -415,6 +431,7 @@
         const color = pct > 0 ? probToColor(pct) : PEAK_DOT_COLOR;
         const rank = index + 1;
         const isBest = !searching && peak.id === bestPeakIdInView && pct > 0;
+        const sunrise = searching ? '' : formatSunriseWindow(peak.best_window_start, peak.best_window_end);
         const card = document.createElement('article');
         card.className = `rank-card overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm${selectedPeakId === peak.id ? ' active' : ''}`;
         card.dataset.peakId = String(peak.id);
@@ -424,7 +441,7 @@
             <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl font-bold" style="background:${color}22;color:${color}">${searching ? '◎' : rank}</span>
             <div class="flex-1 min-w-0">
               <h3 class="font-semibold text-viridis-900 truncate">${peak.name}</h3>
-              <p class="text-xs text-slate-500">${peak.state} · ${formatElevationFt(peak.elevation_m)}${searching ? '' : ` · ${strengthLabel(peak.inversion_strength)}`}${isBest ? ' · Best in view' : ''}</p>
+              <p class="text-xs text-slate-500">${peak.state} · ${formatElevationFt(peak.elevation_m)}${searching ? '' : ` · ${strengthLabel(peak.inversion_strength)}`}${sunrise ? ` · ${sunrise}` : ''}${isBest ? ' · Best in view' : ''}</p>
             </div>
             <div class="text-right shrink-0">${searching
               ? '<p class="text-xs font-medium text-viridis-700">Fly to</p>'
@@ -447,6 +464,7 @@
       const color = pct > 0 ? probToColor(pct) : PEAK_DOT_COLOR;
       const strength = strengthLabel(peak.inversion_strength);
       const confidence = peak.confidence || 'low';
+      const sunrise = formatSunriseWindow(peak.best_window_start, peak.best_window_end);
       const isBest = peak.isBest || (peak.id != null && peak.id === bestPeakIdInView && pct > 0);
       if (peakPopup) peakPopup.remove();
       peakPopup = new maplibregl.Popup({ offset: 14, closeButton: true })
@@ -457,7 +475,7 @@
           `<strong style="font-size:0.95rem;color:#440154">${peak.name}</strong><br>` +
           `<span style="color:#64748b">${peak.state} · ${formatElevationFt(peak.elevation_m)}</span><br>` +
           `<span style="display:inline-block;margin-top:0.35rem;font-weight:700;color:${color}">${pct}% above cloud</span><br>` +
-          `<span style="color:#475569">${strength} · Confidence: ${confidence}</span>` +
+          `<span style="color:#475569">${strength}${sunrise ? ` · ${sunrise}` : ''} · Confidence: ${confidence}</span>` +
           `</div>`
         )
         .addTo(map);
@@ -569,15 +587,16 @@
       }
     }
 
-    async function refreshForecastsInBackground(bbox, fetchKey) {
-      if (forecastRefreshInFlight && forecastRefreshKey === fetchKey) {
+    async function refreshForecastsInBackground(bbox, fetchKey, { force = false } = {}) {
+      const flightKey = `${fetchKey}|${force ? 'force' : 'fill'}`;
+      if (forecastRefreshInFlight && forecastRefreshKey === flightKey) {
         return forecastRefreshInFlight;
       }
-      forecastRefreshKey = fetchKey;
+      forecastRefreshKey = flightKey;
       updatePeakListStatus('Peaks loaded — updating forecasts…');
       forecastRefreshInFlight = (async () => {
         try {
-          const refreshUrl = `${apiBaseUrl}/predictions/refresh?bbox=${encodeURIComponent(bbox)}&date=${selectedDateIso()}&limit=40`;
+          const refreshUrl = `${apiBaseUrl}/predictions/refresh?bbox=${encodeURIComponent(bbox)}&date=${selectedDateIso()}&limit=200${force ? '&force=true' : ''}`;
           const refreshResponse = await fetchWithTimeout(refreshUrl, REFRESH_TIMEOUT_MS, { method: 'POST' });
           if (!refreshResponse.ok) {
             updatePeakListStatus(
@@ -605,7 +624,7 @@
             updatePeakListStatus('Peaks loaded — forecast update timed out. Try Refresh this area.');
           }
         } finally {
-          if (forecastRefreshKey === fetchKey) {
+          if (forecastRefreshKey === flightKey) {
             forecastRefreshInFlight = null;
           }
         }
@@ -613,7 +632,7 @@
       return forecastRefreshInFlight;
     }
 
-    async function fetchPeaksInView({ force = false, wake = false } = {}) {
+    async function fetchPeaksInView({ force = false, wake = false, refreshForecast = false } = {}) {
       const fetchKey = currentBboxKey();
       if (!force && fetchKey === lastFetchKey) return;
       lastFetchKey = fetchKey;
@@ -648,8 +667,8 @@
         renderPeakList(peaksInView);
         setPeaksOnMap(peaksInView);
 
-        if (!payload.forecasts_ready) {
-          refreshForecastsInBackground(bbox, fetchKey);
+        if (refreshForecast || !payload.forecasts_ready) {
+          refreshForecastsInBackground(bbox, fetchKey, { force: refreshForecast });
         }
       } catch (error) {
         lastFetchKey = '';
@@ -758,6 +777,8 @@
           above_cloud_prob: Number(props.above_cloud_prob) || 0,
           inversion_strength: props.inversion_strength || 'none',
           confidence: props.confidence || 'low',
+          best_window_start: props.best_window_start || null,
+          best_window_end: props.best_window_end || null,
           isBest: Number(props.id) === Number(bestPeakIdInView),
         };
         flyToPeak(peak);
@@ -784,15 +805,7 @@
     document.getElementById('refresh-area').addEventListener('click', async () => {
       lastFetchKey = '';
       forecastRefreshKey = '';
-      await fetchPeaksInView({ force: true, wake: true });
-      const bounds = map.getBounds();
-      const bbox = [
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ].join(',');
-      await refreshForecastsInBackground(bbox, currentBboxKey());
+      await fetchPeaksInView({ force: true, wake: true, refreshForecast: true });
     });
 
     document.querySelectorAll('.day-pill').forEach((button) => {

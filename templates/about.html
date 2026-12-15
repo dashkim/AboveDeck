@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="../assets/favicon.png" type="image/png" />
   <link rel="apple-touch-icon" href="../assets/favicon.png" />
-  <title>AboveDeck — About</title>
+  <title>About AboveDeck</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -45,12 +45,10 @@
     <header class="max-w-2xl">
       <h1 class="text-2xl font-bold tracking-tight text-viridis-900 sm:text-3xl">About</h1>
       <p class="mt-2 text-base leading-relaxed text-slate-600">
-        <span class="font-medium text-viridis-800">AboveDeck</span> means what it sounds like: we want to be
-        <span class="font-medium text-viridis-800">above the cloud deck</span> — on the sunny side of a mountain inversion while valleys sit in fog and grey.
+        AboveDeck is a map for Oregon and Washington. It ranks peaks by the chance you'll be in the sun at sunrise while the valleys are still in fog.
       </p>
     </header>
 
-    <!-- Field photos -->
     <section class="mt-10 grid gap-6 sm:grid-cols-2">
       <figure>
         <img
@@ -78,31 +76,29 @@
       </figure>
     </section>
 
-    <!-- Phenomena + portrait -->
     <section class="mt-14 grid items-start gap-8 border-t border-viridis-600/10 pt-10 lg:grid-cols-12 lg:gap-10">
       <div class="space-y-8 lg:col-span-7">
         <div class="space-y-3">
-          <h2 class="text-lg font-semibold text-viridis-900">What is a cloud inversion?</h2>
+          <h2 class="text-lg font-semibold text-viridis-900">Cloud inversions</h2>
           <p class="text-sm leading-relaxed text-slate-600">
-            In a typical atmosphere, temperature falls with height. During a <span class="font-medium text-viridis-800">temperature inversion</span>, a layer of warmer air sits above cooler air near the ground. That “lid” traps cold air—and often fog or low stratus—in valleys and basins. Ridges and peaks poke through into clearer, often sunnier air, so the valleys look like a soft white ocean: a “sea of clouds,” with summits as islands.
+            Air usually cools as you climb. In an inversion, a warmer layer sits on top of colder air near the ground. That cold air pools in valleys and often turns into fog or low cloud. Ridges poke through into clearer air. From up there the valleys look like a white ocean, and the summits look like islands.
           </p>
         </div>
 
         <div class="space-y-3">
-          <h2 class="text-lg font-semibold text-viridis-900">What causes it?</h2>
+          <h2 class="text-lg font-semibold text-viridis-900">When it sets up</h2>
           <p class="text-sm leading-relaxed text-slate-600">
-            Mountain inversions are common when nights are clear and calm: the ground cools, cold air drains downhill into valleys, and a warmer layer forms above. High pressure, light winds, and moist valley air make low cloud or fog more likely. In the Pacific Northwest, terrain and marine moisture help set the stage—especially in the Cascades and Coast Range—though the exact height of the deck shifts with time of day, season, and weather pattern.
+            Clear, calm nights cool the ground, cold air drains downhill, and warmer air caps the valley. High pressure and light wind help the fog last past dawn. The Cascades and the Coast Range get this a lot: marine air off the Pacific brings the moisture, and the terrain holds it in.
           </p>
           <p class="text-sm leading-relaxed text-slate-600">
-            That variability is why these mornings are hard to call from a generic city forecast: the difference between socked-in and spectacular can be a few hundred feet of elevation and a couple of hours of burn-off.
+            The top of the deck moves. A few hundred feet, or an hour of sun, can be the difference between a grey trail and a clear summit. A city forecast is about the valley. The ridge can be a different morning.
           </p>
         </div>
 
         <div class="space-y-3">
-          <h2 class="text-lg font-semibold text-viridis-900">Why it’s worth chasing</h2>
+          <h2 class="text-lg font-semibold text-viridis-900">Why go</h2>
           <p class="text-sm leading-relaxed text-slate-600">
-            Being above the deck means sun on a cloudy day—golden light over a white ocean, cold-clear air on the ridge, and a view most people in the valleys never see. That’s magic for hikers, backpackers, photographers, and skiers planning an early start or a ridge traverse. AboveDeck’s job isn’t another temp-and-rain summary. It’s to help answer:
-            <span class="font-medium text-viridis-800">where should you go to be above the clouds?</span>
+            You get sun on a day that looks grim from town. Light on a white ocean, cold air on the ridge, and a view the valley doesn't have. Hikers, photographers, and skiers plan the early start around that. AboveDeck is for picking the ridge before you drive.
           </p>
         </div>
       </div>
@@ -116,23 +112,21 @@
           height="4032"
         />
         <figcaption class="mt-3 text-xs leading-relaxed text-slate-500">
-          Clouds above and below on the same ridge — mountain weather shifts fast, which makes “will I be above the deck?” hard to predict from a generic forecast.
+          Clouds above and below on the same ridge. The deck can shift in an hour.
         </figcaption>
       </figure>
     </section>
 
-    <!-- Model / prior work -->
     <section class="mt-14 border-t border-viridis-600/10 pt-10">
       <div class="max-w-3xl space-y-3">
-        <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600">Prior work</p>
-        <h2 class="text-lg font-semibold text-viridis-900">How the model idea started</h2>
+        <h2 class="text-lg font-semibold text-viridis-900">The Alps project</h2>
         <p class="text-sm leading-relaxed text-slate-600">
-          The concept grew from a school visualization and ML project over the Alps
+          The idea started as a school project on inversions in the Alps
           (<a class="font-medium text-viridis-700 underline decoration-viridis-600/30 underline-offset-2 hover:text-viridis-900" href="https://github.com/dashkim/clouds" target="_blank" rel="noopener noreferrer">dashkim/clouds</a>).
-          Using ERA5 reanalysis, a ridge regression related meteorological features to inversion structure and compared predictions with observations—chosen for interpretability over a heavier neural net that was harder to train and explain.
+          I used ERA5 reanalysis and a ridge regression, mostly because I could see which inputs were doing the work. A neural net was harder to train and harder to explain.
         </p>
         <p class="text-sm leading-relaxed text-slate-600">
-          That Alps work is background, not the live Pacific Northwest forecast engine. AboveDeck’s map scores are still being built (rule-based elevation vs cloud base first, then richer models). The animation below shows what “model vs reality” looked like in that earlier project.
+          The live map uses a different method, described below. The animation is from that Alps project: the model on one side, observations on the other.
         </p>
         <p class="text-sm text-slate-500">
           Full composite on
@@ -148,65 +142,31 @@
           class="h-auto w-full"
         />
         <figcaption class="border-t border-viridis-600/10 px-4 py-3 text-xs text-slate-500">
-          Model vs observed inversion (eastern Alps core). Large file — may take a moment to load.
+          Eastern Alps, model beside observations. The file is big and can take a moment to load.
         </figcaption>
       </figure>
     </section>
 
-    <!-- How the live scores work -->
     <section class="mt-14 border-t border-viridis-600/10 pt-10">
       <div class="max-w-3xl space-y-3">
-        <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600">Transparency</p>
-        <h2 class="text-lg font-semibold text-viridis-900">How the scores work today</h2>
+        <h2 class="text-lg font-semibold text-viridis-900">How a peak gets a score</h2>
         <p class="text-sm leading-relaxed text-slate-600">
-          The live Pacific Northwest map is not a black box. Each peak gets a short-range weather forecast, we estimate how high the low cloud deck sits, then we ask a simple question:
-          <span class="font-medium text-viridis-800">is this summit above that deck?</span>
-          The answer is a probability and a plain label—none, possible, strong, or excellent.
-        </p>
-      </div>
-
-      <ol class="mt-8 max-w-3xl space-y-6">
-        <li class="grid gap-1 sm:grid-cols-[7rem_1fr] sm:gap-4">
-          <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600 sm:pt-0.5">1. Peaks</p>
-          <p class="text-sm leading-relaxed text-slate-600">
-            We start from a curated list of Oregon and Washington summits with known elevations. Higher peaks get priority when we have to stay within forecast API limits.
-          </p>
-        </li>
-        <li class="grid gap-1 sm:grid-cols-[7rem_1fr] sm:gap-4">
-          <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600 sm:pt-0.5">2. Forecast</p>
-          <p class="text-sm leading-relaxed text-slate-600">
-            A nightly job pulls hourly weather from
-            <span class="font-medium text-viridis-800">Open-Meteo</span>
-            for each peak—temperature, dew point, humidity, wind, pressure, and low/mid cloud cover—looking a few days ahead. The map can also refresh forecasts on demand when scores are missing.
-          </p>
-        </li>
-        <li class="grid gap-1 sm:grid-cols-[7rem_1fr] sm:gap-4">
-          <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600 sm:pt-0.5">3. Cloud deck</p>
-          <p class="text-sm leading-relaxed text-slate-600">
-            From the temperature–dew point spread we estimate the lifting condensation level: roughly where rising air would start to form cloud. That height is anchored at valley or model terrain—not the summit itself—so we don’t pretend the forecast is measured on the peak. If low cloud cover looks sparse, we skip a deck estimate rather than invent one.
-          </p>
-        </li>
-        <li class="grid gap-1 sm:grid-cols-[7rem_1fr] sm:gap-4">
-          <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600 sm:pt-0.5">4. Score</p>
-          <p class="text-sm leading-relaxed text-slate-600">
-            We compare peak elevation to that estimated deck. The farther above the clouds a summit sits, the higher the probability. A soft margin (~150&nbsp;m) turns “barely above” vs “well above” into a smooth chance instead of a hard yes/no. Labels map from that probability: none below ~35%, possible, strong above ~65%, excellent above ~85%.
-          </p>
-        </li>
-        <li class="grid gap-1 sm:grid-cols-[7rem_1fr] sm:gap-4">
-          <p class="text-xs font-semibold uppercase tracking-wide text-viridis-600 sm:pt-0.5">5. Map</p>
-          <p class="text-sm leading-relaxed text-slate-600">
-            Stored scores show up for the date you pick. Peaks rank by above-cloud chance so you can scan where the deck is most likely to sit below you.
-          </p>
-        </li>
-      </ol>
-
-      <div class="mt-8 max-w-3xl space-y-3">
-        <h3 class="text-base font-semibold text-viridis-900">What this is — and isn’t</h3>
-        <p class="text-sm leading-relaxed text-slate-600">
-          Today’s engine is an explicit rule set (<span class="font-medium text-viridis-800">rules-v1</span>): elevation vs estimated cloud base, driven by public forecast fields. Airport weather (METAR) and satellite fog/low-cloud imagery (GOES) are in the toolbox for training and labels, but they are not yet the live map’s primary inputs. A checked-in machine-learning classifier stays off until it’s retrained properly—we’d rather show an explainable rule score than a opaque model we’re not ready to trust.
+          The question on the map is: at sunrise, is this summit above the clouds?
         </p>
         <p class="text-sm leading-relaxed text-slate-600">
-          Mountain weather still shifts by a few hundred feet and a couple of hours. Treat the map as a planning aid for where to look, not a guarantee you’ll stand in the sun.
+          Weather is sampled in valleys and basins, where the deck actually forms. Open-Meteo returns temperature, dew point, low cloud, mid cloud, and wind for a few dozen of those spots across Oregon and Washington. Each peak uses the nearest one below it. A nightly job stores the next few mornings. If you open a day or an area that isn't stored yet, the map fetches it.
+        </p>
+        <p class="text-sm leading-relaxed text-slate-600">
+          Cloud base comes from the gap between temperature and dew point at that valley. A wider gap means a higher base, about 125 meters per degree. Northwest low cloud is usually a layer a few hundred meters thick, so the summit has to clear the top of the layer. Sparse low cloud keeps the score low, because there is no sea of clouds to stand above. Strong valley wind, and a solid mid-level overcast, pull the score down too.
+        </p>
+        <p class="text-sm leading-relaxed text-slate-600">
+          The percent you see is the sunrise window, about 4 to 10am Pacific. Under 35% is none. From there: possible, strong above 65%, excellent above 85%. The card also shows the hours in that window when the chance stays up.
+        </p>
+        <p class="text-sm leading-relaxed text-slate-600">
+          The live rules are called rules-v3. An older classifier is checked into the repo, but it was trained on bad labels and stays off. Airport weather and GOES fog imagery are kept around for training later. The map runs on the valley forecast and the rules above.
+        </p>
+        <p class="text-sm leading-relaxed text-slate-600">
+          The deck still slides by a few hundred feet, and it burns off on its own schedule. Use the map to choose where to look, then check the sky when you get there.
         </p>
       </div>
     </section>

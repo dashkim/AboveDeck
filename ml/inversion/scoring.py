@@ -1,25 +1,33 @@
-"""Probability helpers for inversion scoring."""
+"""Probability helpers. The live formula is shared with the API."""
 
 from __future__ import annotations
 
-import math
+from ml.inversion import _api  # noqa: F401
 
+from services.scoring import (  # noqa: E402
+    DECK_THICKNESS_M,
+    HEIGHT_UNCERTAINTY_M,
+    MODEL_VERSION,
+    DeckScore,
+    above_cloud_probability,
+    confidence_for_forecast,
+    deck_factor,
+    inversion_strength_from_prob,
+    overhead_factor,
+    score_above_deck,
+    wind_factor,
+)
 
-def above_cloud_probability(
-    elevation_m: float,
-    cloud_base_m: float,
-    *,
-    uncertainty_m: float = 150.0,
-) -> float:
-    margin = elevation_m - cloud_base_m
-    return 1.0 / (1.0 + math.exp(-margin / max(uncertainty_m, 1.0)))
-
-
-def inversion_strength_from_prob(prob: float) -> str:
-    if prob >= 0.85:
-        return "excellent"
-    if prob >= 0.65:
-        return "strong"
-    if prob >= 0.35:
-        return "possible"
-    return "none"
+__all__ = [
+    "DECK_THICKNESS_M",
+    "HEIGHT_UNCERTAINTY_M",
+    "MODEL_VERSION",
+    "DeckScore",
+    "above_cloud_probability",
+    "confidence_for_forecast",
+    "deck_factor",
+    "inversion_strength_from_prob",
+    "overhead_factor",
+    "score_above_deck",
+    "wind_factor",
+]
