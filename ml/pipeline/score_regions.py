@@ -3,7 +3,7 @@
 
 Per-peak Open-Meteo calls were slow, rate-limited, and meteorologically
 wrong: summit temperature was treated as valley air. This job fetches the
-valley-anchor set once and writes rules-v3 rows for the map.
+valley-anchor set once and writes rules-v4 rows for the map.
 """
 
 from __future__ import annotations
@@ -20,10 +20,12 @@ if str(REPO_ROOT) not in sys.path:
 from ml.clients.open_meteo import OpenMeteoClient
 from ml.db import fetch_all, upsert_predictions
 from ml.inversion import _api  # noqa: F401
-from services.anchors import VALLEY_ANCHORS, choose_valley_anchor
+from services.anchors import VALLEY_ANCHORS
 from services.scoring import (
     MODEL_VERSION,
+    blend_valley_hours,
     confidence_for_forecast,
+    harmonize_peak_forecasts,
     inversion_strength_from_prob,
     score_above_deck,
 )
@@ -88,44 +90,61 @@ def run(*, limit: int | None = None, forecast_days: int = 4) -> int:
     if not samples:
         raise RuntimeError("Open-Meteo returned no valley hours")
 
-    rows: list[tuple] = []
+    rows: list[dict] = []
     for peak in peaks:
-        sample, distance_km = choose_valley_anchor(
+        surface_m, distance_km, hours = blend_valley_hours(
             float(peak["lat"]),
             float(peak["lon"]),
             float(peak["elevation_m"]),
             samples,
         )
-        for hour in sample.hours:
+        for hour in hours:
             scored = score_above_deck(
                 elevation_m=float(peak["elevation_m"]),
                 temp_c=hour.temp_c,
                 dewpoint_c=hour.dewpoint_c,
-                surface_elevation_m=sample.elevation_m,
+                surface_elevation_m=surface_m,
                 cloud_cover_low=hour.cloud_cover_low,
                 cloud_cover_mid=hour.cloud_cover_mid,
                 wind_ms=hour.wind_ms,
             )
             rows.append(
-                (
-                    peak["id"],
-                    hour.valid_at,
-                    hour.lead_hours,
-                    scored.probability,
-                    inversion_strength_from_prob(scored.probability),
-                    scored.cloud_base_m,
-                    confidence_for_forecast(
+                {
+                    "peak_id": peak["id"],
+                    "valid_at": hour.valid_at,
+                    "lead_hours": hour.lead_hours,
+                    "above_cloud_prob": scored.probability,
+                    "inversion_strength": inversion_strength_from_prob(scored.probability),
+                    "estimated_cloud_base_m": scored.cloud_base_m,
+                    "confidence": confidence_for_forecast(
                         hour.lead_hours,
                         known=scored.known,
                         distance_km=distance_km,
                     ),
-                    MODEL_VERSION,
-                )
+                    "model_version": MODEL_VERSION,
+                    "lat": float(peak["lat"]),
+                    "lon": float(peak["lon"]),
+                    "elevation_m": float(peak["elevation_m"]),
+                }
             )
+    harmonize_peak_forecasts(rows)
+    tuples = [
+        (
+            row["peak_id"],
+            row["valid_at"],
+            row["lead_hours"],
+            row["above_cloud_prob"],
+            row["inversion_strength"],
+            row["estimated_cloud_base_m"],
+            row["confidence"],
+            row["model_version"],
+        )
+        for row in rows
+    ]
 
     count = 0
-    for start in range(0, len(rows), DB_BATCH_SIZE):
-        count += upsert_predictions(rows[start : start + DB_BATCH_SIZE])
+    for start in range(0, len(tuples), DB_BATCH_SIZE):
+        count += upsert_predictions(tuples[start : start + DB_BATCH_SIZE])
     print(
         f"Scored {len(peaks)} peaks from {len(samples)} valleys, "
         f"upserted {count} predictions ({MODEL_VERSION})."

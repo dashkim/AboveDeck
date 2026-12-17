@@ -63,6 +63,53 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * radius * math.asin(math.sqrt(min(1.0, a)))
 
 
+# Floor the distance so two summits a couple of kilometers apart — Rainier's
+# caps, Vesper and Del Campo — get essentially the same valley mix. A hard
+# nearest-anchor pick was flipping the air mass across a ridge.
+BLEND_FLOOR_KM = 25.0
+BLEND_MAX_KM = 160.0
+BLEND_COUNT = 3
+BLEND_MIN_DROP_M = 400.0
+
+
+def valley_blend_weights(
+    lat: float,
+    lon: float,
+    peak_elevation_m: float,
+    anchors: Sequence[_T],
+    *,
+    max_distance_km: float = BLEND_MAX_KM,
+    min_drop_m: float = BLEND_MIN_DROP_M,
+    floor_km: float = BLEND_FLOOR_KM,
+    count: int = BLEND_COUNT,
+) -> list[tuple[float, _T, float]]:
+    """Inverse-distance weights for the valleys that describe this peak.
+
+    Returns ``(weight, anchor, distance_km)`` summing to 1. Only anchors
+    sitting well below the summit count; otherwise the nearest anchor is
+    used alone and the scorer will refuse to invent a deck.
+    """
+    if not anchors:
+        raise ValueError("no valley anchors")
+    ranked = sorted(
+        ((haversine_km(lat, lon, anchor.lat, anchor.lon), anchor) for anchor in anchors),
+        key=lambda item: item[0],
+    )
+    eligible = [
+        (distance, anchor)
+        for distance, anchor in ranked
+        if distance <= max_distance_km and anchor.elevation_m <= peak_elevation_m - min_drop_m
+    ]
+    pool = eligible or ranked[:1]
+    chosen = pool[:count]
+    raw = [1.0 / max(distance, floor_km) ** 2 for distance, _anchor in chosen]
+    total = sum(raw) or 1.0
+    return [
+        (weight / total, anchor, distance)
+        for (distance, anchor), weight in zip(chosen, raw)
+    ]
+
+
 def choose_valley_anchor(
     lat: float,
     lon: float,

@@ -2,7 +2,8 @@
 
 from datetime import datetime, timezone
 
-from services.anchors import VALLEY_ANCHORS, choose_valley_anchor
+from services.anchors import VALLEY_ANCHORS, choose_valley_anchor, valley_blend_weights
+from services.scoring import harmonize_peak_forecasts
 from services.predictions import select_display_forecast
 from services.scoring import (
     deck_factor,
@@ -165,7 +166,7 @@ def test_nearby_peaks_share_the_valley_sample():
     assert a["above_cloud_prob"] > 0.85
     assert b["above_cloud_prob"] > 0.85
     assert abs(a["above_cloud_prob"] - b["above_cloud_prob"]) < 0.1
-    assert a["model_version"] == "rules-v3"
+    assert a["model_version"] == "rules-v4"
     assert a["confidence"] == "high"
 
 
@@ -230,5 +231,76 @@ def test_display_forecast_prefers_sunrise_over_overnight():
     assert end.hour == 15
 
 
-def test_model_version_is_rules_v3():
-    assert MODEL_VERSION == "rules-v3"
+def test_model_version_is_rules_v4():
+    assert MODEL_VERSION == "rules-v4"
+
+
+def test_sunrise_hour_is_shared_not_each_peaks_best():
+    """A 4am spike must not outrank the 7am sunrise hour."""
+
+    class Row:
+        def __init__(self, hour: int, prob: float):
+            self.valid_at = datetime(2026, 12, 14, hour, tzinfo=timezone.utc)
+            self.above_cloud_prob = prob
+
+    rows = [Row(12, 0.99), Row(15, 0.42), Row(17, 0.2)]
+    best, _start, _end = select_display_forecast(rows)
+    assert best.valid_at.hour == 15
+    assert best.above_cloud_prob == 0.42
+
+
+def test_summit_air_is_not_a_valley_deck():
+    scored = score_above_deck(
+        elevation_m=3370,
+        temp_c=1.0,
+        dewpoint_c=0.5,
+        surface_elevation_m=3300,
+        cloud_cover_low=90,
+        cloud_cover_mid=10,
+        wind_ms=2,
+    )
+    assert scored.probability == 0.0
+    assert scored.known is False
+
+
+def test_rainier_summits_share_a_valley_mix():
+    rainier = valley_blend_weights(46.8528, -121.7604, 4391, VALLEY_ANCHORS)
+    liberty = valley_blend_weights(46.8630, -121.7748, 4303, VALLEY_ANCHORS)
+    assert rainier[0][1].name == liberty[0][1].name == "Packwood"
+    assert abs(rainier[0][0] - liberty[0][0]) < 0.05
+
+
+def test_lower_neighbor_cannot_outrank_the_summit():
+    peaks = [
+        {
+            "lat": 46.8528,
+            "lon": -121.7604,
+            "elevation_m": 4391,
+            "above_cloud_prob": 0.30,
+            "inversion_strength": "none",
+            "confidence": "medium",
+        },
+        {
+            "lat": 46.8494,
+            "lon": -121.7114,
+            "elevation_m": 3370,
+            "above_cloud_prob": 0.65,
+            "inversion_strength": "possible",
+            "confidence": "high",
+        },
+        {
+            "lat": 46.8630,
+            "lon": -121.7748,
+            "elevation_m": 4303,
+            "above_cloud_prob": 0.58,
+            "inversion_strength": "possible",
+            "confidence": "low",
+        },
+    ]
+    harmonize_peak_forecasts(peaks)
+    by_name = {peak["elevation_m"]: peak for peak in peaks}
+    assert by_name[3370]["above_cloud_prob"] == 0.30
+    assert by_name[3370]["inversion_strength"] == "none"
+    assert by_name[4303]["above_cloud_prob"] == 0.30
+    assert by_name[4303]["confidence"] == "medium"
+    assert by_name[4303]["inversion_strength"] == "none"

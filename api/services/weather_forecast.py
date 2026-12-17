@@ -13,10 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from services.anchors import VALLEY_ANCHORS, ValleyAnchor, choose_valley_anchor
+from services.anchors import VALLEY_ANCHORS, ValleyAnchor
 from services.scoring import (
     MODEL_VERSION,
+    blend_valley_hours,
     confidence_for_forecast,
+    harmonize_peak_forecasts,
     inversion_strength_from_prob,
     score_above_deck,
 )
@@ -301,7 +303,7 @@ async def refresh_peak_forecasts(
 ) -> int:
     """Score peaks from one valley-anchor forecast.
 
-    Peaks that already have rules-v3 rows for this date are skipped unless
+    Peaks that already have rules-v4 rows for this date are skipped unless
     ``force`` is set, so panning the map does not refetch Open-Meteo.
     """
     if not peaks:
@@ -317,15 +319,30 @@ async def refresh_peak_forecasts(
     samples = await load_anchor_samples(target_date, force=force)
     scored: list[dict[str, Any]] = []
     for peak in ordered:
-        sample, distance_km = choose_valley_anchor(
+        surface_m, distance_km, hours = blend_valley_hours(
             peak.lat,
             peak.lon,
             peak.elevation_m,
             samples,
         )
-        scored.extend(
-            score_peak_hour(peak, sample, hour, distance_km) for hour in sample.hours
+        sample = AnchorSample(
+            name="blended",
+            lat=peak.lat,
+            lon=peak.lon,
+            elevation_m=surface_m,
+            hours=(),
         )
+        for hour in hours:
+            row = score_peak_hour(peak, sample, hour, distance_km)
+            row["lat"] = peak.lat
+            row["lon"] = peak.lon
+            row["elevation_m"] = peak.elevation_m
+            scored.append(row)
+    harmonize_peak_forecasts(scored)
+    for row in scored:
+        row.pop("lat", None)
+        row.pop("lon", None)
+        row.pop("elevation_m", None)
     return await upsert_prediction_rows(session, scored)
 
 

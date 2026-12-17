@@ -20,6 +20,7 @@ from services.predictions import (
     fetch_peak_predictions_for_date,
     prediction_to_summary,
 )
+from services.scoring import harmonize_peak_forecasts
 
 router = APIRouter(prefix="/peaks", tags=["peaks"])
 
@@ -89,6 +90,7 @@ async def list_peaks(
         )
         for row in rows
     ]
+    harmonize_peak_forecasts(peaks)
     peaks.sort(key=lambda p: p.above_cloud_prob, reverse=True)
     return PeakListResponse(
         peaks=peaks,

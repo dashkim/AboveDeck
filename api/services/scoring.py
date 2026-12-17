@@ -3,12 +3,29 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from types import SimpleNamespace
+from typing import Any
 
+from services.anchors import haversine_km, valley_blend_weights
 from services.cloud_base import lifting_condensation_level_m
 
-# rules-v3: valley air mass, deck thickness, cloud amount, wind, sunrise window.
-MODEL_VERSION = "rules-v3"
+# rules-v4: one blended valley deck for a whole mountain, scored at the
+# same sunrise hour. rules-v3 still let each summit invent its own cloud
+# base from its own temperature, so a lower neighbor outranked the summit.
+MODEL_VERSION = "rules-v4"
+# A thermometer within this many meters of the summit is summit air, not
+# the valley the marine layer forms in.
+MIN_VALLEY_DROP_M = 400.0
+# Summits this close in height and space are the same top (Rainier, Liberty
+# Cap, Point Success) and share one score.
+SAME_SUMMIT_M = 250.0
+SAME_SUMMIT_KM = 3.0
+# A lower neighbor cannot score as more above-cloud than the higher summit.
+CAP_RADIUS_KM = 8.0
 
 # Marine stratus is a layer, not a sheet. "Above the clouds" means above
 # the cloud top, not merely above the condensation level.
@@ -121,6 +138,11 @@ def score_above_deck(
     (the valley or station), not a reading taken on the summit.
     """
     has_ceiling = observed_ceiling_m is not None and observed_ceiling_m > 0
+    if not has_ceiling and elevation_m - surface_elevation_m < MIN_VALLEY_DROP_M:
+        # Open-Meteo at the summit is cold and nearly saturated, so the LCL
+        # lands on that summit. A lower neighbor then looks "above the clouds"
+        # while the higher top looks buried. That is not a valley deck.
+        return DeckScore(probability=0.0, cloud_base_m=None, known=False, above_deck=False)
     if has_ceiling:
         base = float(observed_ceiling_m)
     elif temp_c is None or dewpoint_c is None:
@@ -150,3 +172,121 @@ def score_above_deck(
         known=known,
         above_deck=above,
     )
+
+
+def _field(item: Any, key: str) -> Any:
+    if isinstance(item, dict):
+        return item.get(key)
+    return getattr(item, key, None)
+
+
+def _set_field(item: Any, key: str, value: Any) -> None:
+    if isinstance(item, dict):
+        item[key] = value
+    else:
+        setattr(item, key, value)
+
+
+def blend_valley_hours(
+    lat: float,
+    lon: float,
+    peak_elevation_m: float,
+    samples: Sequence[Any],
+) -> tuple[float, float, tuple[SimpleNamespace, ...]]:
+    """Blend the nearest valleys into one hourly deck for this peak.
+
+    Returns ``(surface_elevation_m, distance_km, hours)``. Distance is to the
+    nearest valley and is what confidence uses, so neighbors share it.
+    """
+    weighted = valley_blend_weights(lat, lon, peak_elevation_m, samples)
+    by_time: dict[datetime, list[tuple[float, Any, float]]] = defaultdict(list)
+    for weight, sample, _distance in weighted:
+        for hour in sample.hours:
+            by_time[hour.valid_at].append((weight, hour, float(sample.elevation_m)))
+
+    hours: list[SimpleNamespace] = []
+    for valid_at in sorted(by_time):
+        parts = by_time[valid_at]
+        def average(field: str) -> float | None:
+            present = [
+                (weight, getattr(hour, field))
+                for weight, hour, _elev in parts
+                if getattr(hour, field) is not None
+            ]
+            if not present:
+                return None
+            denom = sum(weight for weight, _value in present)
+            return sum(weight * value for weight, value in present) / denom
+
+        lead_parts = [
+            (weight, hour.lead_hours)
+            for weight, hour, _elev in parts
+            if getattr(hour, "lead_hours", None) is not None
+        ]
+        lead = (
+            None
+            if not lead_parts
+            else sum(weight * value for weight, value in lead_parts) / sum(weight for weight, _value in lead_parts)
+        )
+        hours.append(
+            SimpleNamespace(
+                valid_at=valid_at,
+                lead_hours=lead,
+                temp_c=average("temp_c"),
+                dewpoint_c=average("dewpoint_c"),
+                cloud_cover_low=average("cloud_cover_low"),
+                cloud_cover_mid=average("cloud_cover_mid"),
+                wind_ms=average("wind_ms"),
+            )
+        )
+    surface = sum(weight * float(sample.elevation_m) for weight, sample, _distance in weighted)
+    distance_km = weighted[0][2]
+    return surface, distance_km, tuple(hours)
+
+
+def harmonize_peak_forecasts(peaks: Sequence[Any]) -> None:
+    """Stop a lower summit from outranking the mountain it sits on.
+
+    Peaks within ``SAME_SUMMIT_M`` of a higher neighbor copy that score and
+    confidence, so Rainier's named tops land in one bucket. Any lower peak
+    within ``CAP_RADIUS_KM`` is capped at the higher summit's probability.
+    Rows that carry ``valid_at`` are harmonized per hour, not across the day.
+    """
+    if not peaks:
+        return
+    if _field(peaks[0], "valid_at") is not None:
+        grouped: dict[Any, list[Any]] = defaultdict(list)
+        for peak in peaks:
+            grouped[_field(peak, "valid_at")].append(peak)
+        for group in grouped.values():
+            _harmonize_group(group)
+        return
+    _harmonize_group(peaks)
+
+
+def _harmonize_group(peaks: Sequence[Any]) -> None:
+    ranked = sorted(peaks, key=lambda peak: float(_field(peak, "elevation_m") or 0), reverse=True)
+    for index, peak in enumerate(ranked):
+        peak_elev = float(_field(peak, "elevation_m") or 0)
+        for higher in ranked[:index]:
+            distance = haversine_km(
+                float(_field(peak, "lat")),
+                float(_field(peak, "lon")),
+                float(_field(higher, "lat")),
+                float(_field(higher, "lon")),
+            )
+            if distance > CAP_RADIUS_KM:
+                continue
+            higher_elev = float(_field(higher, "elevation_m") or 0)
+            higher_prob = float(_field(higher, "above_cloud_prob") or 0)
+            if higher_elev - peak_elev <= SAME_SUMMIT_M and distance <= SAME_SUMMIT_KM:
+                _set_field(peak, "above_cloud_prob", higher_prob)
+                _set_field(peak, "inversion_strength", _field(higher, "inversion_strength"))
+                if _field(higher, "confidence") is not None:
+                    _set_field(peak, "confidence", _field(higher, "confidence"))
+            elif float(_field(peak, "above_cloud_prob") or 0) > higher_prob:
+                _set_field(peak, "above_cloud_prob", higher_prob)
+                _set_field(peak, "inversion_strength", inversion_strength_from_prob(higher_prob))
+                if _field(higher, "confidence") is not None:
+                    _set_field(peak, "confidence", _field(higher, "confidence"))
+            break

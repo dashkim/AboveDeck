@@ -17,10 +17,12 @@ if TYPE_CHECKING:
 from services.weather_forecast import MODEL_VERSION as LIVE_RULES_VERSION
 
 # 12:00–17:00 UTC is about 4–10am Pacific year-round: the sunrise hike window.
-# Scoring the best hour of the whole day was promoting middle-of-the-night
-# decks that had burned off before anyone was on the trail.
+# 15:00 UTC is about 7am Pacific. Every peak is shown at that same hour.
+# Picking each summit's own best hour made a lower neighbor's afternoon
+# spike look better than the high summit beside it.
 MORNING_START_UTC = 12
 MORNING_END_UTC = 17
+SUNRISE_HOUR_UTC = 15
 _WINDOW_THRESHOLD = 0.5
 
 
@@ -45,7 +47,10 @@ def select_display_forecast(
         return None
     morning = [row for row in rows if MORNING_START_UTC <= _utc_hour(row.valid_at) <= MORNING_END_UTC]
     pool = sorted(morning or list(rows), key=lambda row: row.valid_at)
-    best = max(pool, key=lambda row: (row.above_cloud_prob, -row.valid_at.timestamp()))
+    best = min(
+        pool,
+        key=lambda row: (abs(_utc_hour(row.valid_at) - SUNRISE_HOUR_UTC), row.valid_at),
+    )
     if best.above_cloud_prob < _WINDOW_THRESHOLD:
         return best, None, None
 

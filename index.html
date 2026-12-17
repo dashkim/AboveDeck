@@ -78,9 +78,15 @@
     <section class="flex min-h-0 flex-col lg:w-[44%] xl:w-[40%] lg:border-r lg:border-viridis-600/10">
       <div class="shrink-0 px-5 py-5 lg:px-6">
         <h1 class="text-2xl font-bold tracking-tight text-viridis-900 sm:text-3xl">Where to get above the clouds</h1>
-        <p class="mt-1 text-sm text-slate-500">Oregon &amp; Washington · sunrise window, ranked by above-cloud probability</p>
+        <p id="list-subtitle" class="mt-1 text-sm text-slate-500">Oregon &amp; Washington · taller peaks first, spread across areas</p>
         <p id="best-pick" class="mt-2 text-sm font-medium text-viridis-800">Scanning peaks in view…</p>
-        <div id="day-pills" class="mt-4 flex flex-wrap items-center gap-2">
+        <div id="sort-pills" class="mt-4 flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Sort</span>
+          <button type="button" data-sort="area" class="sort-pill rounded-full bg-viridis-600 px-3 py-1 text-sm font-medium text-white shadow-sm">By area</button>
+          <button type="button" data-sort="tallest" class="sort-pill rounded-full border border-viridis-600/15 bg-white px-3 py-1 text-sm text-slate-600 hover:bg-viridis-900/5">Tallest</button>
+          <button type="button" data-sort="chance" class="sort-pill rounded-full border border-viridis-600/15 bg-white px-3 py-1 text-sm text-slate-600 hover:bg-viridis-900/5">Chance</button>
+        </div>
+        <div id="day-pills" class="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" data-day-offset="0" class="day-pill rounded-full bg-viridis-600 px-4 py-1.5 text-sm font-medium text-white shadow-sm">Today</button>
           <button type="button" data-day-offset="1" class="day-pill rounded-full border border-viridis-600/15 bg-white px-4 py-1.5 text-sm text-slate-600 hover:bg-viridis-900/5">+1</button>
           <button type="button" data-day-offset="2" class="day-pill rounded-full border border-viridis-600/15 bg-white px-4 py-1.5 text-sm text-slate-600 hover:bg-viridis-900/5">+2</button>
@@ -120,6 +126,7 @@
   </main>
 
   <script src="assets/config.js"></script>
+  <script src="assets/rank-peaks.js"></script>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script>
     const VIRIDIS = ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'];
@@ -128,6 +135,13 @@
     const PEAKS_FETCH_CAP = 200;
 
     let selectedDayOffset = 0;
+    let sortMode = 'area';
+    try {
+      const savedSort = localStorage.getItem('abovedeck-sort');
+      if (savedSort === 'area' || savedSort === 'tallest' || savedSort === 'chance') sortMode = savedSort;
+    } catch (error) {
+      sortMode = 'area';
+    }
     let peaksInView = [];
     let lastFetchKey = '';
     let peakPopup = null;
@@ -221,20 +235,45 @@
       return `${bbox}|${selectedDateIso()}`;
     }
 
-    function sortPeaksForList(peaks) {
-      const hasAnyElevation = peaks.some((peak) => peak.elevation_m);
-      const hasUsefulProb = peaks.some((peak) => (peak.above_cloud_prob || 0) > 0);
-      return [...peaks].sort((a, b) => {
-        if (hasUsefulProb) {
-          const probDiff = (b.above_cloud_prob || 0) - (a.above_cloud_prob || 0);
-          if (probDiff !== 0) return probDiff;
-        }
-        if (hasAnyElevation) {
-          const elevDiff = (b.elevation_m || 0) - (a.elevation_m || 0);
-          if (elevDiff !== 0) return elevDiff;
-        }
-        return (a.name || '').localeCompare(b.name || '');
+    function rankedPeaks() {
+      return AboveDeckRank.sortPeaks(peaksInView, sortMode);
+    }
+
+    function updateSortPills() {
+      const subtitles = {
+        area: 'Oregon & Washington · taller peaks first, spread across areas',
+        tallest: 'Oregon & Washington · tallest mountains, one cluster at a time',
+        chance: 'Oregon & Washington · sunrise window, ranked by above-cloud probability',
+      };
+      const subtitle = document.getElementById('list-subtitle');
+      if (subtitle) subtitle.textContent = subtitles[sortMode] || subtitles.area;
+      document.querySelectorAll('.sort-pill').forEach((button) => {
+        const active = button.dataset.sort === sortMode;
+        button.className = active
+          ? 'sort-pill rounded-full bg-viridis-600 px-3 py-1 text-sm font-medium text-white shadow-sm'
+          : 'sort-pill rounded-full border border-viridis-600/15 bg-white px-3 py-1 text-sm text-slate-600 hover:bg-viridis-900/5';
       });
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      }[ch]));
+    }
+
+    function nearbyLabel(peak) {
+      const count = peak.nearbyCount || 0;
+      if (!count) return '';
+      const names = (peak.nearbyNames || []).map(escapeHtml);
+      const shown = names.slice(0, 3).join(', ');
+      const extra = names.length > 3 ? ` +${names.length - 3} more` : '';
+      const title = shown ? ` title="Also nearby: ${shown}${extra}"` : '';
+      const text = count === 1 ? '+1 nearby' : `+${count} nearby`;
+      return `<span${title}>${text}</span>`;
     }
 
     function peaksToGeoJSON(peaks) {
@@ -419,10 +458,16 @@
       if (searching) {
         status.textContent = `${peaks.length} search result${peaks.length === 1 ? '' : 's'} — click to fly there`;
       } else {
-        const capped = peaks.length >= PEAKS_FETCH_CAP;
-        status.textContent = capped
-          ? `Showing ${peaks.length} peaks in view (capped at ${PEAKS_FETCH_CAP} — zoom in for denser areas)`
-          : `Showing ${peaks.length} peaks in view`;
+        const grouped = peaks.reduce((sum, peak) => sum + (peak.nearbyCount || 0), 0);
+        const capped = peaksInView.length >= PEAKS_FETCH_CAP;
+        if (grouped) {
+          const noun = grouped === 1 ? 'summit' : 'summits';
+          status.textContent = `Showing ${peaks.length} peaks · ${grouped} nearby ${noun} grouped${capped ? ' · zoom in for denser areas' : ''}`;
+        } else if (capped) {
+          status.textContent = `Showing ${peaks.length} peaks in view (capped at ${PEAKS_FETCH_CAP} — zoom in for denser areas)`;
+        } else {
+          status.textContent = `Showing ${peaks.length} peaks in view`;
+        }
       }
       list.appendChild(status);
 
@@ -441,7 +486,7 @@
             <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl font-bold" style="background:${color}22;color:${color}">${searching ? '◎' : rank}</span>
             <div class="flex-1 min-w-0">
               <h3 class="font-semibold text-viridis-900 truncate">${peak.name}</h3>
-              <p class="text-xs text-slate-500">${peak.state} · ${formatElevationFt(peak.elevation_m)}${searching ? '' : ` · ${strengthLabel(peak.inversion_strength)}`}${sunrise ? ` · ${sunrise}` : ''}${isBest ? ' · Best in view' : ''}</p>
+              <p class="text-xs text-slate-500">${peak.state} · ${formatElevationFt(peak.elevation_m)}${searching ? '' : ` · ${strengthLabel(peak.inversion_strength)}`}${sunrise ? ` · ${sunrise}` : ''}${!searching && peak.nearbyCount ? ` · ${nearbyLabel(peak)}` : ''}${isBest ? ' · Best in view' : ''}</p>
             </div>
             <div class="text-right shrink-0">${searching
               ? '<p class="text-xs font-medium text-viridis-700">Fly to</p>'
@@ -613,8 +658,8 @@
           );
           if (!reload.ok || currentBboxKey() !== fetchKey) return;
           const payload = await reload.json();
-          peaksInView = sortPeaksForList(payload.peaks || []);
-          renderPeakList(peaksInView);
+          peaksInView = payload.peaks || [];
+          renderPeakList(rankedPeaks());
           setPeaksOnMap(peaksInView);
           if (!payload.forecasts_ready) {
             updatePeakListStatus('Peaks loaded — forecasts still updating. Try Refresh this area shortly.');
@@ -663,8 +708,8 @@
         }
 
         const payload = await response.json();
-        peaksInView = sortPeaksForList(payload.peaks || []);
-        renderPeakList(peaksInView);
+        peaksInView = payload.peaks || [];
+        renderPeakList(rankedPeaks());
         setPeaksOnMap(peaksInView);
 
         if (refreshForecast || !payload.forecasts_ready) {
@@ -681,7 +726,7 @@
 
     async function searchPeaks(query) {
       if (!query.trim()) {
-        renderPeakList(peaksInView);
+        renderPeakList(rankedPeaks());
         setPeaksOnMap(peaksInView);
         return;
       }
@@ -808,6 +853,16 @@
       await fetchPeaksInView({ force: true, wake: true, refreshForecast: true });
     });
 
+    document.querySelectorAll('.sort-pill').forEach((button) => {
+      button.addEventListener('click', () => {
+        sortMode = button.dataset.sort;
+        try { localStorage.setItem('abovedeck-sort', sortMode); } catch (error) { /* ignore */ }
+        updateSortPills();
+        if (document.getElementById('search-input').value.trim()) return;
+        renderPeakList(rankedPeaks());
+      });
+    });
+
     document.querySelectorAll('.day-pill').forEach((button) => {
       button.addEventListener('click', () => {
         selectedDayOffset = Number(button.dataset.dayOffset);
@@ -823,6 +878,7 @@
     });
 
     updateDayPills();
+    updateSortPills();
     window.addEventListener('resize', () => map.resize());
   </script>
 </body>
