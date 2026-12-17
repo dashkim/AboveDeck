@@ -1,9 +1,9 @@
 """Tests for valley-anchor forecasts and sunrise scoring."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from services.anchors import VALLEY_ANCHORS, choose_valley_anchor, valley_blend_weights
-from services.scoring import harmonize_peak_forecasts
+from services.scoring import blend_valley_hours, harmonize_peak_forecasts
 from services.predictions import select_display_forecast
 from services.scoring import (
     deck_factor,
@@ -15,8 +15,12 @@ from services.weather_forecast import (
     AnchorSample,
     HourSample,
     PeakLocation,
+    anchor_forecast_spec,
     parse_anchor_payload,
+    parse_anchor_payloads,
     score_peak_hour,
+    slice_anchor_samples,
+    validate_meteo_locations,
 )
 
 
@@ -233,6 +237,104 @@ def test_display_forecast_prefers_sunrise_over_overnight():
 
 def test_model_version_is_rules_v4():
     assert MODEL_VERSION == "rules-v4"
+
+
+def _horizon_payload() -> list[dict]:
+    locations = []
+    for anchor in VALLEY_ANCHORS:
+        locations.append(
+            {
+                "latitude": anchor.lat,
+                "longitude": anchor.lon,
+                "elevation": anchor.elevation_m,
+                "hourly": {
+                    "time": ["2026-12-18T15:00", "2026-12-19T15:00"],
+                    "temperature_2m": [8.0, 8.0],
+                    "dewpoint_2m": [7.0, 7.0],
+                    "cloud_cover_low": [90, 10],
+                    "cloud_cover_mid": [5, 5],
+                    "wind_speed_10m": [3.0, 3.0],
+                },
+            }
+        )
+    return locations
+
+
+def test_browser_payload_uses_the_same_rules_for_a_later_day():
+    """A future morning is scored with rules-v4, not zeroed for being tomorrow."""
+    payload = _horizon_payload()
+    validate_meteo_locations(payload)
+    samples = parse_anchor_payloads(
+        payload,
+        VALLEY_ANCHORS,
+        fetched_at=datetime(2026, 12, 17, 18, tzinfo=timezone.utc),
+        target_date=None,
+    )
+    friday = slice_anchor_samples(samples, date(2026, 12, 18))
+    saturday = slice_anchor_samples(samples, date(2026, 12, 19))
+    assert friday[0].hours[0].cloud_cover_low == 90
+    assert saturday[0].hours[0].cloud_cover_low == 10
+
+    surface_m, _distance, hours = blend_valley_hours(45.3736, -121.6959, 3424, friday)
+    hour = hours[0]
+    blended = score_above_deck(
+        elevation_m=3424,
+        temp_c=hour.temp_c,
+        dewpoint_c=hour.dewpoint_c,
+        surface_elevation_m=surface_m,
+        cloud_cover_low=hour.cloud_cover_low,
+        cloud_cover_mid=hour.cloud_cover_mid,
+        wind_ms=hour.wind_ms,
+    )
+    direct = score_above_deck(
+        elevation_m=3424,
+        temp_c=8.0,
+        dewpoint_c=7.0,
+        surface_elevation_m=surface_m,
+        cloud_cover_low=90,
+        cloud_cover_mid=5,
+        wind_ms=3.0,
+    )
+    assert blended.probability == direct.probability
+    assert blended.probability > 0.85
+
+    sat_surface, _distance, sat_hours = blend_valley_hours(45.3736, -121.6959, 3424, saturday)
+    clear = score_above_deck(
+        elevation_m=3424,
+        temp_c=sat_hours[0].temp_c,
+        dewpoint_c=sat_hours[0].dewpoint_c,
+        surface_elevation_m=sat_surface,
+        cloud_cover_low=sat_hours[0].cloud_cover_low,
+        cloud_cover_mid=sat_hours[0].cloud_cover_mid,
+        wind_ms=sat_hours[0].wind_ms,
+    )
+    assert clear.probability == 0.0
+
+
+def test_browser_payload_rejects_a_shifted_valley():
+    payload = _horizon_payload()
+    payload[0]["latitude"] = 0.0
+    try:
+        validate_meteo_locations(payload)
+    except ValueError as exc:
+        assert "Bellingham" in str(exc)
+    else:
+        raise AssertionError("shifted valley was accepted")
+
+
+def test_anchor_spec_matches_the_server_fetch():
+    spec = anchor_forecast_spec()
+    assert spec["models"] == "best_match"
+    assert spec["timezone"] == "UTC"
+    assert spec["hourly"] == [
+        "temperature_2m",
+        "dewpoint_2m",
+        "cloud_cover_low",
+        "cloud_cover_mid",
+        "wind_speed_10m",
+    ]
+    assert spec["horizon_days"] == 4
+    assert [anchor["name"] for anchor in spec["anchors"]] == [anchor.name for anchor in VALLEY_ANCHORS]
 
 
 def test_sunrise_hour_is_shared_not_each_peaks_best():

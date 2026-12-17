@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from services.anchors import VALLEY_ANCHORS, ValleyAnchor
+from services.anchors import VALLEY_ANCHORS, ValleyAnchor, haversine_km
 from services.scoring import (
     MODEL_VERSION,
     blend_valley_hours,
@@ -34,6 +34,10 @@ HOURLY_VARIABLES = (
     "wind_speed_10m",
 )
 DEFAULT_REFRESH_CAP = 200
+# Today plus three mornings. Same window as the day pills.
+HORIZON_DAYS = 4
+# Open-Meteo returns the grid point nearest the coordinate we asked for.
+_ANCHOR_MATCH_KM = 25.0
 _FETCH_MAX_ATTEMPTS = 3
 _FETCH_RETRY_BASE_SECONDS = 1.5
 _CACHE_SECONDS = 45 * 60
@@ -86,7 +90,7 @@ def parse_anchor_payload(
     anchor: ValleyAnchor,
     *,
     fetched_at: datetime,
-    target_date: date,
+    target_date: date | None,
 ) -> AnchorSample:
     hourly = payload.get("hourly") or {}
     times = hourly.get("time") or []
@@ -97,7 +101,7 @@ def parse_anchor_payload(
         valid_at = datetime.fromisoformat(str(time_str).replace("Z", "+00:00"))
         if valid_at.tzinfo is None:
             valid_at = valid_at.replace(tzinfo=timezone.utc)
-        if valid_at.date() != target_date:
+        if target_date is not None and valid_at.date() != target_date:
             continue
         lead_hours = (valid_at - fetched_at).total_seconds() / 3600.0
         hours.append(
@@ -125,7 +129,7 @@ def parse_anchor_payloads(
     anchors: Sequence[ValleyAnchor],
     *,
     fetched_at: datetime,
-    target_date: date,
+    target_date: date | None,
 ) -> tuple[AnchorSample, ...]:
     payloads = payload if isinstance(payload, list) else [payload]
     if len(payloads) != len(anchors):
@@ -140,6 +144,70 @@ def parse_anchor_payloads(
     if not usable:
         raise httpx.HTTPError("Open-Meteo returned no hourly valley data")
     return usable
+
+
+def anchor_forecast_spec() -> dict[str, Any]:
+    """Parameters the map must send to Open-Meteo so scoring matches the server."""
+    return {
+        "hourly": list(HOURLY_VARIABLES),
+        "timezone": "UTC",
+        "wind_speed_unit": "ms",
+        "temperature_unit": "celsius",
+        "models": "best_match",
+        "horizon_days": HORIZON_DAYS,
+        "anchors": [
+            {
+                "name": anchor.name,
+                "lat": anchor.lat,
+                "lon": anchor.lon,
+                "elevation_m": anchor.elevation_m,
+            }
+            for anchor in VALLEY_ANCHORS
+        ],
+    }
+
+
+def validate_meteo_locations(
+    payload: Any,
+    anchors: Sequence[ValleyAnchor] = VALLEY_ANCHORS,
+) -> list[dict[str, Any]]:
+    """Require one Open-Meteo object per valley, in anchor order."""
+    payloads = payload if isinstance(payload, list) else [payload]
+    if len(payloads) != len(anchors):
+        raise ValueError(
+            f"Weather payload has {len(payloads)} locations, expected {len(anchors)}"
+        )
+    for item, anchor in zip(payloads, anchors):
+        if not isinstance(item, dict):
+            raise ValueError("Weather payload locations must be objects")
+        lat = item.get("latitude")
+        lon = item.get("longitude")
+        if lat is None or lon is None:
+            raise ValueError(f"Missing coordinates for {anchor.name}")
+        if haversine_km(float(lat), float(lon), anchor.lat, anchor.lon) > _ANCHOR_MATCH_KM:
+            raise ValueError(f"Weather location does not match {anchor.name}")
+    return list(payloads)
+
+
+def slice_anchor_samples(
+    samples: Sequence[AnchorSample],
+    target_date: date,
+) -> tuple[AnchorSample, ...]:
+    sliced: list[AnchorSample] = []
+    for sample in samples:
+        hours = tuple(hour for hour in sample.hours if hour.valid_at.date() == target_date)
+        if not hours:
+            continue
+        sliced.append(
+            AnchorSample(
+                name=sample.name,
+                lat=sample.lat,
+                lon=sample.lon,
+                elevation_m=sample.elevation_m,
+                hours=hours,
+            )
+        )
+    return tuple(sliced)
 
 
 async def _fetch_anchor_samples(
@@ -300,11 +368,14 @@ async def refresh_peak_forecasts(
     *,
     max_peaks: int = DEFAULT_REFRESH_CAP,
     force: bool = False,
+    samples: tuple[AnchorSample, ...] | None = None,
 ) -> int:
     """Score peaks from one valley-anchor forecast.
 
     Peaks that already have rules-v4 rows for this date are skipped unless
     ``force`` is set, so panning the map does not refetch Open-Meteo.
+    ``samples`` skips the server-side fetch when the map already has the
+    valley forecast.
     """
     if not peaks:
         return 0
@@ -316,7 +387,12 @@ async def refresh_peak_forecasts(
         if not ordered:
             return 0
 
-    samples = await load_anchor_samples(target_date, force=force)
+    if samples is None:
+        samples = await load_anchor_samples(target_date, force=force)
+    else:
+        samples = slice_anchor_samples(samples, target_date)
+    if not samples:
+        return 0
     scored: list[dict[str, Any]] = []
     for peak in ordered:
         surface_m, distance_km, hours = blend_valley_hours(
@@ -344,6 +420,41 @@ async def refresh_peak_forecasts(
         row.pop("lon", None)
         row.pop("elevation_m", None)
     return await upsert_prediction_rows(session, scored)
+
+
+async def refresh_peaks_from_meteo(
+    session: AsyncSession,
+    peaks: Sequence[PeakLocation],
+    payload: Any,
+    *,
+    fetched_at: datetime,
+    max_peaks: int = DEFAULT_REFRESH_CAP,
+    force: bool = False,
+) -> int:
+    """Score every day in a browser-fetched Open-Meteo payload.
+
+    The probability math is the same rules-v4 path as a server fetch. Days
+    that already have rows are left alone unless ``force`` is set.
+    """
+    locations = validate_meteo_locations(payload)
+    samples = parse_anchor_payloads(
+        locations,
+        VALLEY_ANCHORS,
+        fetched_at=fetched_at,
+        target_date=None,
+    )
+    days = sorted({hour.valid_at.date() for sample in samples for hour in sample.hours})
+    total = 0
+    for target_date in days[:HORIZON_DAYS]:
+        total += await refresh_peak_forecasts(
+            session,
+            peaks,
+            target_date,
+            max_peaks=max_peaks,
+            force=force,
+            samples=samples,
+        )
+    return total
 
 
 def day_bounds(target_date: date) -> tuple[datetime, datetime]:
