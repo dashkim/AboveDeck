@@ -21,7 +21,7 @@ The goal is an interactive map that predicts mountain cloud inversions (“sea o
 - MapLibre map of OR/WA with wilderness overlays
 - Peak search and bbox peak listing from Neon Postgres + PostGIS
 - FastAPI on Render + static frontend
-- **Live rule-based forecasts** — `GET /peaks` pulls Open-Meteo when scores are missing, scores elevation vs cloud base (`rules-v0`), and stores rows in `predictions`
+- **Live rule-based forecasts** — one Open-Meteo request for shared valley anchors, scored as `rules-v4` (one blended valley deck, sunrise hour, nearby summits kept consistent) and stored in `predictions`
 - `POST /predictions/refresh` for explicit bbox refresh
 - Nightly GHA pipeline (top 600 peaks, 3-day horizon, rules scoring, prune)
 
@@ -34,14 +34,14 @@ The goal is an interactive map that predicts mountain cloud inversions (“sea o
 ## Forecast data flow
 
 ```
-Open-Meteo (per peak lat/lon)
-  → rules-v0 scorer (LCL cloud base vs elevation)
+Open-Meteo (one request, shared valley anchors)
+  → rules-v4 (blended valley deck, sunrise hour, nearby summits agree)
   → predictions table
   → GET /peaks
 ```
 
-Nightly job: `ml/pipeline/ingest.py` → `ml/pipeline/score.py` → `ml/pipeline/prune.py`.  
-On-demand: API refresh when the map requests a date with no usable `rules-v0` rows.
+Nightly job: `ml/pipeline/score_regions.py` → `ml/pipeline/prune.py`.  
+On-demand: API refresh fills any peaks in view that do not yet have `rules-v4` rows.
 
 ## Where to go next
 
@@ -79,7 +79,7 @@ AboveDeck/
 | Backend | FastAPI on Render |
 | Database | Neon Postgres + PostGIS |
 | Jobs | GitHub Actions (keepalive + nightly weather/score) |
-| Scoring | Rule-based elevation vs cloud base (`rules-v0`); LightGBM optional |
+| Scoring | Rule-based valley deck vs summit (`rules-v4`); LightGBM optional |
 
 ## Product north star
 

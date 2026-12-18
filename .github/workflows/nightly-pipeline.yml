@@ -1,8 +1,8 @@
 name: Nightly Pipeline
 
-# Prefill predictions overnight so the map reads from Neon instead of waiting
-# on live Open-Meteo (which rate-limits the Render IP).
-# Caps peaks for Neon free-tier storage; raise once storage allows.
+# Prefill predictions overnight so the map reads from Neon.
+# One Open-Meteo call covers the valley-anchor set; every peak is scored
+# locally. Per-peak ingest was slow and tripped rate limits.
 on:
   workflow_dispatch:
   schedule:
@@ -16,7 +16,7 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       # Highest peaks first — covers the summits users actually browse.
       NIGHTLY_PEAK_LIMIT: "2000"
-      NIGHTLY_FORECAST_DAYS: "3"
+      NIGHTLY_FORECAST_DAYS: "4"
     steps:
       - uses: actions/checkout@v4
 
@@ -30,16 +30,11 @@ jobs:
       - name: Run migrations
         run: python scripts/run_migrations.py
 
-      - name: Ingest weather forecasts
+      - name: Score valley-anchor forecasts
         run: >
-          python ml/pipeline/ingest.py
+          python ml/pipeline/score_regions.py
           --limit ${{ env.NIGHTLY_PEAK_LIMIT }}
           --forecast-days ${{ env.NIGHTLY_FORECAST_DAYS }}
-          --reingest-all
-          --api-batch-size 40
-
-      - name: Score peaks (rules-v1 cache)
-        run: python ml/pipeline/score.py --limit ${{ env.NIGHTLY_PEAK_LIMIT }}
 
       - name: Prune weather; keep upcoming predictions
         run: python ml/pipeline/prune.py --horizon-days ${{ env.NIGHTLY_FORECAST_DAYS }}

@@ -29,7 +29,9 @@ def load_model(*, use_ml: bool = False):
     """Load LightGBM artifact only when explicitly requested.
 
     The checked-in inv-clf-v1 artifact was trained with leaky labels (ROC 1.0)
-    and scored every peak to 0.0 in production. Rules-v1 is the serving default.
+    and scored every peak to 0.0 in production. The live map is rules-v4
+    from ml/pipeline/score_regions.py (valley anchors). This script scores
+    whatever weather_peak rows already exist and is not the nightly path.
     """
     if not use_ml:
         return None, DEFAULT_MODEL_VERSION

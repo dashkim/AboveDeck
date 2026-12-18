@@ -5,8 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ml.config import DEFINITION_VERSION
-from ml.inversion.cloud_base import estimate_cloud_base_m, surface_elevation_for_lcl
-from ml.inversion.scoring import above_cloud_probability, inversion_strength_from_prob
+from ml.inversion.scoring import (
+    confidence_for_forecast,
+    inversion_strength_from_prob,
+    score_above_deck,
+)
 
 
 @dataclass
@@ -31,39 +34,37 @@ def assess_inversion(
     rh: float | None = None,
     wind_ms: float | None = None,
     cloud_cover_low: float | None = None,
+    cloud_cover_mid: float | None = None,
     observed_ceiling_m: float | None = None,
     lead_hours: float | None = None,
     has_observation: bool = False,
     forecast_elevation_m: float | None = None,
     prominence_m: float | None = None,
+    distance_km: float | None = None,
 ) -> InversionAssessment:
-    surface_m = surface_elevation_for_lcl(
-        elevation_m,
-        forecast_elevation_m=forecast_elevation_m,
-        prominence_m=prominence_m,
-    )
-    cloud_base_m = estimate_cloud_base_m(
+    del prominence_m
+    # Temperature applies at the model/station elevation, not at a made-up valley.
+    surface_m = elevation_m if forecast_elevation_m is None else forecast_elevation_m
+    scored = score_above_deck(
+        elevation_m=elevation_m,
         temp_c=temp_c,
         dewpoint_c=dewpoint_c,
-        elevation_m=surface_m,
-        observed_ceiling_m=observed_ceiling_m,
+        surface_elevation_m=surface_m,
         cloud_cover_low=cloud_cover_low,
+        cloud_cover_mid=cloud_cover_mid,
+        wind_ms=wind_ms,
+        observed_ceiling_m=observed_ceiling_m,
     )
 
+    cloud_base_m = scored.cloud_base_m
     margin_m = (elevation_m - cloud_base_m) if cloud_base_m is not None else None
-    above_cloud_prob = (
-        above_cloud_probability(elevation_m, cloud_base_m) if cloud_base_m is not None else 0.0
-    )
-    strength = inversion_strength_from_prob(above_cloud_prob)
-
-    deck_below = margin_m is not None and margin_m >= 100.0
+    strength = inversion_strength_from_prob(scored.probability)
     stable_layer = _stable_layer(valley_temp_c, temp_c, rh, cloud_cover_low)
     low_wind = wind_ms is None or wind_ms <= 8.0
-    inversion_present = deck_below and stable_layer and low_wind
-    above_cloud = deck_below and above_cloud_prob >= 0.35
-
+    above_cloud = scored.above_deck
+    inversion_present = above_cloud and stable_layer and low_wind
     stability_index = _stability_index(valley_temp_c, temp_c, rh, cloud_cover_low, wind_ms)
-    confidence = _confidence(lead_hours, has_observation, cloud_base_m)
+    confidence = _confidence(lead_hours, has_observation, scored.known, distance_km)
 
     return InversionAssessment(
         inversion_present=inversion_present,
@@ -73,7 +74,7 @@ def assess_inversion(
         stability_index=stability_index,
         strength=strength,
         confidence=confidence,
-        above_cloud_prob=above_cloud_prob,
+        above_cloud_prob=scored.probability,
     )
 
 
@@ -115,16 +116,12 @@ def _stability_index(
 def _confidence(
     lead_hours: float | None,
     has_observation: bool,
-    cloud_base_m: float | None,
+    known: bool,
+    distance_km: float | None,
 ) -> str:
-    if cloud_base_m is None:
-        return "low"
-    if has_observation:
-        return "high" if (lead_hours is None or lead_hours <= 24) else "medium"
-    if lead_hours is None:
-        return "medium"
-    if lead_hours <= 24:
-        return "medium"
-    if lead_hours <= 48:
-        return "low"
-    return "low"
+    return confidence_for_forecast(
+        lead_hours,
+        known=known,
+        distance_km=distance_km,
+        has_observation=has_observation,
+    )

@@ -12,7 +12,7 @@ uvicorn main:app --reload --port 8000
 ```
 
 - `GET /health` — always returns 200; includes DB connectivity and keepalive cron status
-- `GET /peaks?bbox=&date=` — peaks in view with `rules-v0` scores; auto-fetches Open-Meteo when scores are missing
+- `GET /peaks?bbox=&date=` — peaks in view with `rules-v3` sunrise scores; the map calls `POST /predictions/refresh` when any elevated peak in view is missing a score
 - `POST /predictions/refresh?bbox=&date=` — force refresh forecasts for peaks in a bbox
 - Data endpoints return 503 until `DATABASE_URL` is set
 

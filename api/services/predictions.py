@@ -2,14 +2,67 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from typing import TYPE_CHECKING, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models.predictions import Prediction
 from schemas.peaks import HourlyPrediction, PeakSummary
+
+if TYPE_CHECKING:
+    from models.predictions import Prediction
 from services.weather_forecast import MODEL_VERSION as LIVE_RULES_VERSION
+
+# 12:00–17:00 UTC is about 4–10am Pacific year-round: the sunrise hike window.
+# 15:00 UTC is about 7am Pacific. Every peak is shown at that same hour.
+# Picking each summit's own best hour made a lower neighbor's afternoon
+# spike look better than the high summit beside it.
+MORNING_START_UTC = 12
+MORNING_END_UTC = 17
+SUNRISE_HOUR_UTC = 15
+_WINDOW_THRESHOLD = 0.5
+
+
+@dataclass(frozen=True)
+class PeakDayForecast:
+    prediction: Prediction
+    best_window_start: datetime | None
+    best_window_end: datetime | None
+
+
+def _utc_hour(valid_at: datetime) -> int:
+    if valid_at.tzinfo is None:
+        valid_at = valid_at.replace(tzinfo=timezone.utc)
+    return valid_at.astimezone(timezone.utc).hour
+
+
+def select_display_forecast(
+    rows: Sequence[Prediction],
+) -> tuple[Prediction, datetime | None, datetime | None] | None:
+    """Pick the sunrise hour to show, and the contiguous good stretch around it."""
+    if not rows:
+        return None
+    morning = [row for row in rows if MORNING_START_UTC <= _utc_hour(row.valid_at) <= MORNING_END_UTC]
+    pool = sorted(morning or list(rows), key=lambda row: row.valid_at)
+    best = min(
+        pool,
+        key=lambda row: (abs(_utc_hour(row.valid_at) - SUNRISE_HOUR_UTC), row.valid_at),
+    )
+    if best.above_cloud_prob < _WINDOW_THRESHOLD:
+        return best, None, None
+
+    by_time = {row.valid_at: row for row in pool}
+    start = best.valid_at
+    end = best.valid_at
+    step = timedelta(hours=1)
+    while (prev := start - step) in by_time and by_time[prev].above_cloud_prob >= _WINDOW_THRESHOLD:
+        start = prev
+    while (nxt := end + step) in by_time and by_time[nxt].above_cloud_prob >= _WINDOW_THRESHOLD:
+        end = nxt
+    return best, start, end
 
 
 async def _latest_model_version(
@@ -20,9 +73,11 @@ async def _latest_model_version(
 ) -> str | None:
     """Only serve the current live rules version.
 
-    Do not fall back to legacy rules-v0 — those summit-anchored LCL rows cap
-    near 48% and look like real forecasts when Open-Meteo refresh fails.
+    Older rows capped near 48% or scored every humid summit as excellent.
+    Showing them when a refresh fails looks like a real forecast.
     """
+    from models.predictions import Prediction
+
     preferred = await session.execute(
         select(Prediction.model_version)
         .where(
@@ -41,9 +96,11 @@ async def fetch_peak_predictions_for_date(
     peak_ids: list[int],
     target_date: date,
     hour: int | None = None,
-) -> dict[int, Prediction]:
+) -> dict[int, PeakDayForecast]:
     if not peak_ids:
         return {}
+
+    from models.predictions import Prediction
 
     day_start = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
     day_end = datetime.combine(target_date, time.max, tzinfo=timezone.utc)
@@ -62,16 +119,25 @@ async def fetch_peak_predictions_for_date(
         target_valid = datetime.combine(target_date, time(hour=hour), tzinfo=timezone.utc)
         stmt = select(Prediction).where(*base_filters, Prediction.valid_at == target_valid)
         result = await session.execute(stmt)
-        return {row.peak_id: row for row in result.scalars().all()}
+        return {
+            row.peak_id: PeakDayForecast(row, None, None)
+            for row in result.scalars().all()
+        }
 
-    stmt = (
-        select(Prediction)
-        .where(*base_filters)
-        .distinct(Prediction.peak_id)
-        .order_by(Prediction.peak_id, Prediction.above_cloud_prob.desc())
-    )
+    stmt = select(Prediction).where(*base_filters).order_by(Prediction.peak_id, Prediction.valid_at)
     result = await session.execute(stmt)
-    return {row.peak_id: row for row in result.scalars().all()}
+    grouped: dict[int, list[Prediction]] = defaultdict(list)
+    for row in result.scalars().all():
+        grouped[row.peak_id].append(row)
+
+    forecasts: dict[int, PeakDayForecast] = {}
+    for peak_id, rows in grouped.items():
+        selected = select_display_forecast(rows)
+        if selected is None:
+            continue
+        prediction, window_start, window_end = selected
+        forecasts[peak_id] = PeakDayForecast(prediction, window_start, window_end)
+    return forecasts
 
 
 async def fetch_hourly_predictions(
@@ -79,6 +145,8 @@ async def fetch_hourly_predictions(
     peak_id: int,
     target_date: date,
 ) -> list[HourlyPrediction]:
+    from models.predictions import Prediction
+
     day_start = datetime.combine(target_date, time.min, tzinfo=timezone.utc)
     day_end = datetime.combine(target_date, time.max, tzinfo=timezone.utc)
     model_version = await _latest_model_version(session, [peak_id], day_start, day_end)
@@ -115,9 +183,9 @@ def prediction_to_summary(
     lon: float,
     elevation_m: int | None,
     state: str,
-    prediction: Prediction | None,
+    forecast: PeakDayForecast | None,
 ) -> PeakSummary:
-    if prediction is None:
+    if forecast is None:
         return PeakSummary(
             id=peak_id,
             name=name,
@@ -132,6 +200,7 @@ def prediction_to_summary(
             best_window_start=None,
             best_window_end=None,
         )
+    prediction = forecast.prediction
     return PeakSummary(
         id=peak_id,
         name=name,
@@ -143,6 +212,6 @@ def prediction_to_summary(
         above_cloud_prob=prediction.above_cloud_prob,
         inversion_strength=prediction.inversion_strength,  # type: ignore[arg-type]
         confidence=prediction.confidence,  # type: ignore[arg-type]
-        best_window_start=None,
-        best_window_end=None,
+        best_window_start=forecast.best_window_start,
+        best_window_end=forecast.best_window_end,
     )

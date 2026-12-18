@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from geoalchemy2 import functions as gf
@@ -19,15 +20,17 @@ from services.predictions import (
     fetch_peak_predictions_for_date,
     prediction_to_summary,
 )
-from services.weather_forecast import MODEL_VERSION as LIVE_RULES_VERSION
+from services.scoring import harmonize_peak_forecasts
 
 router = APIRouter(prefix="/peaks", tags=["peaks"])
 
 
-def _needs_forecast_refresh(predictions: dict) -> bool:
-    if not predictions:
+def _forecasts_ready(rows: Sequence, forecasts: dict) -> bool:
+    """Ready when every elevated peak in view has a live score."""
+    scoreable = [row for row in rows if row.elevation_m]
+    if not scoreable:
         return True
-    return all(pred.model_version != LIVE_RULES_VERSION for pred in predictions.values())
+    return all(row.id in forecasts for row in scoreable)
 
 
 def parse_bbox(bbox: str) -> tuple[float, float, float, float]:
@@ -72,8 +75,8 @@ async def list_peaks(
     result = await session.execute(stmt)
     rows = result.all()
     peak_ids = [row.id for row in rows]
-    predictions = await fetch_peak_predictions_for_date(session, peak_ids, date, hour=hour)
-    forecasts_ready = bool(predictions) and not _needs_forecast_refresh(predictions)
+    forecasts = await fetch_peak_predictions_for_date(session, peak_ids, date, hour=hour)
+    forecasts_ready = _forecasts_ready(rows, forecasts)
 
     peaks = [
         prediction_to_summary(
@@ -83,10 +86,11 @@ async def list_peaks(
             row.lon,
             row.elevation_m,
             row.state,
-            predictions.get(row.id),
+            forecasts.get(row.id),
         )
         for row in rows
     ]
+    harmonize_peak_forecasts(peaks)
     peaks.sort(key=lambda p: p.above_cloud_prob, reverse=True)
     return PeakListResponse(
         peaks=peaks,
@@ -151,7 +155,7 @@ async def get_peak(
     if row is None:
         raise HTTPException(status_code=404, detail="Peak not found")
 
-    predictions = await fetch_peak_predictions_for_date(session, [peak_id], date)
+    forecasts = await fetch_peak_predictions_for_date(session, [peak_id], date)
     # Do not block detail on Open-Meteo; list/refresh endpoints handle scoring.
     hourly = await fetch_hourly_predictions(session, peak_id, date)
     summary = prediction_to_summary(
@@ -161,6 +165,6 @@ async def get_peak(
         row.lon,
         row.elevation_m,
         row.state,
-        predictions.get(peak_id),
+        forecasts.get(peak_id),
     )
     return PeakDetail(**summary.model_dump(), hourly=hourly)

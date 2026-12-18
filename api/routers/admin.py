@@ -132,6 +132,7 @@ async def run_forecast_cache(
                     locations,
                     target,
                     max_peaks=body.limit,
+                    force=True,
                 )
         except Exception as exc:
             # Render's IP is often Open-Meteo rate-limited; don't fail the whole

@@ -69,7 +69,10 @@
         <svg class="h-4 w-4 text-viridis-600/60" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/></svg>
         <input id="search-input" placeholder="Search peaks…" class="w-full bg-transparent text-sm outline-none placeholder:text-slate-400" />
       </div>
-      <a href="templates/about.html" class="ml-auto hidden rounded-lg border border-viridis-600/20 px-3 py-1.5 text-sm font-medium text-viridis-700 hover:bg-viridis-900/5 sm:block">About</a>
+      <div class="ml-auto flex items-center gap-2">
+        <button type="button" id="cloud-toggle" aria-pressed="false" title="Show sunrise cloud cover on the map" class="rounded-lg border border-viridis-600/20 px-3 py-1.5 text-sm font-medium text-viridis-700 hover:bg-viridis-900/5">Clouds</button>
+        <a href="templates/about.html" class="hidden rounded-lg border border-viridis-600/20 px-3 py-1.5 text-sm font-medium text-viridis-700 hover:bg-viridis-900/5 sm:block">About</a>
+      </div>
     </div>
   </header>
 
@@ -78,9 +81,15 @@
     <section class="flex min-h-0 flex-col lg:w-[44%] xl:w-[40%] lg:border-r lg:border-viridis-600/10">
       <div class="shrink-0 px-5 py-5 lg:px-6">
         <h1 class="text-2xl font-bold tracking-tight text-viridis-900 sm:text-3xl">Where to get above the clouds</h1>
-        <p class="mt-1 text-sm text-slate-500">Oregon &amp; Washington · ranked by above-cloud probability</p>
+        <p id="list-subtitle" class="mt-1 text-sm text-slate-500">Oregon &amp; Washington · taller peaks first, spread across areas</p>
         <p id="best-pick" class="mt-2 text-sm font-medium text-viridis-800">Scanning peaks in view…</p>
-        <div id="day-pills" class="mt-4 flex flex-wrap items-center gap-2">
+        <div id="sort-pills" class="mt-4 flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Sort</span>
+          <button type="button" data-sort="area" class="sort-pill rounded-full bg-viridis-600 px-3 py-1 text-sm font-medium text-white shadow-sm">By area</button>
+          <button type="button" data-sort="tallest" class="sort-pill rounded-full border border-viridis-600/15 bg-white px-3 py-1 text-sm text-slate-600 hover:bg-viridis-900/5">Tallest</button>
+          <button type="button" data-sort="chance" class="sort-pill rounded-full border border-viridis-600/15 bg-white px-3 py-1 text-sm text-slate-600 hover:bg-viridis-900/5">Chance</button>
+        </div>
+        <div id="day-pills" class="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" data-day-offset="0" class="day-pill rounded-full bg-viridis-600 px-4 py-1.5 text-sm font-medium text-white shadow-sm">Today</button>
           <button type="button" data-day-offset="1" class="day-pill rounded-full border border-viridis-600/15 bg-white px-4 py-1.5 text-sm text-slate-600 hover:bg-viridis-900/5">+1</button>
           <button type="button" data-day-offset="2" class="day-pill rounded-full border border-viridis-600/15 bg-white px-4 py-1.5 text-sm text-slate-600 hover:bg-viridis-900/5">+2</button>
@@ -106,6 +115,11 @@
           <p class="mb-1.5 font-semibold uppercase tracking-wide text-viridis-800">Wilderness areas</p>
           <div class="flex items-center gap-2"><span class="h-3 w-5 rounded bg-viridis-300/70 ring-1 ring-viridis-500"></span> NWPS boundaries</div>
         </div>
+        <div id="cloud-legend" class="pointer-events-auto hidden rounded-xl bg-white/95 px-3 py-2 text-xs shadow backdrop-blur">
+          <p class="mb-1.5 font-semibold uppercase tracking-wide text-viridis-800">Cloud cover</p>
+          <div class="flex items-center gap-2"><span class="h-3 w-5 rounded bg-[#8aa0b4] ring-1 ring-slate-400/40"></span> Thicker at sunrise</div>
+          <p class="mt-1 text-slate-400">Open-Meteo</p>
+        </div>
         <div class="pointer-events-auto rounded-xl bg-white/95 px-3 py-2 text-xs shadow backdrop-blur">
           <p class="mb-1.5 font-semibold uppercase tracking-wide text-viridis-800">Above-cloud chance</p>
           <div class="flex flex-wrap gap-x-3 gap-y-1">
@@ -120,14 +134,25 @@
   </main>
 
   <script src="assets/config.js"></script>
+  <script src="assets/rank-peaks.js"></script>
+  <script src="assets/cloud-overlay.js"></script>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script>
     const VIRIDIS = ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'];
     const PEAK_DOT_COLOR = '#26828e';
-    const apiBaseUrl = (window.ABOVEDECK_CONFIG && window.ABOVEDECK_CONFIG.apiBaseUrl) || 'http://localhost:8000';
+    const apiBaseUrl = new URLSearchParams(window.location.search).get('api')
+      || (window.ABOVEDECK_CONFIG && window.ABOVEDECK_CONFIG.apiBaseUrl)
+      || 'http://localhost:8000';
     const PEAKS_FETCH_CAP = 200;
 
     let selectedDayOffset = 0;
+    let sortMode = 'area';
+    try {
+      const savedSort = localStorage.getItem('abovedeck-sort');
+      if (savedSort === 'area' || savedSort === 'tallest' || savedSort === 'chance') sortMode = savedSort;
+    } catch (error) {
+      sortMode = 'area';
+    }
     let peaksInView = [];
     let lastFetchKey = '';
     let peakPopup = null;
@@ -144,6 +169,19 @@
       return VIRIDIS[idx];
     }
 
+    function formatSunriseWindow(startIso, endIso) {
+      if (!startIso) return '';
+      const fmt = (iso) => new Date(iso).toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        timeZone: 'America/Los_Angeles',
+      });
+      const startLabel = fmt(startIso);
+      const endLabel = endIso ? fmt(endIso) : startLabel;
+      if (!startLabel || startLabel === 'Invalid Date') return '';
+      if (startLabel === endLabel) return `Sunrise ${startLabel}`;
+      return `Sunrise ${startLabel}–${endLabel}`;
+    }
+
     function strengthLabel(strength) {
       const labels = { excellent: 'Excellent', strong: 'Strong', possible: 'Possible', none: 'None' };
       return labels[strength] || 'Unknown';
@@ -154,10 +192,16 @@
       return `${Math.round(elevationM * 3.28084).toLocaleString()} ft`;
     }
 
-    function selectedDateIso() {
+    function localDateIso(offset) {
       const date = new Date();
-      date.setDate(date.getDate() + selectedDayOffset);
-      return date.toISOString().slice(0, 10);
+      date.setDate(date.getDate() + offset);
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+      return `${date.getFullYear()}-${month}-${day}`;
+    }
+
+    function selectedDateIso() {
+      return localDateIso(selectedDayOffset);
     }
 
     function dayPillLabel(offset) {
@@ -189,11 +233,17 @@
       const best = peaks[0];
       bestPeakIdInView = best.id;
       const pct = Math.round((best.above_cloud_prob || 0) * 100);
+      if (forecastsPending && pct <= 0) {
+        bestPeakIdInView = null;
+        el.textContent = 'Updating the next few mornings…';
+        return;
+      }
       if (pct <= 0) {
         el.textContent = `Highest in view: ${best.name} · ${formatElevationFt(best.elevation_m)}`;
         return;
       }
-      el.textContent = `Best in view: ${best.name} · ${pct}% · ${strengthLabel(best.inversion_strength)}`;
+      const sunrise = formatSunriseWindow(best.best_window_start, best.best_window_end);
+      el.textContent = `Best in view: ${best.name} · ${pct}% · ${strengthLabel(best.inversion_strength)}${sunrise ? ` · ${sunrise}` : ''}`;
     }
 
     function currentBboxKey() {
@@ -207,20 +257,45 @@
       return `${bbox}|${selectedDateIso()}`;
     }
 
-    function sortPeaksForList(peaks) {
-      const hasAnyElevation = peaks.some((peak) => peak.elevation_m);
-      const hasUsefulProb = peaks.some((peak) => (peak.above_cloud_prob || 0) > 0);
-      return [...peaks].sort((a, b) => {
-        if (hasUsefulProb) {
-          const probDiff = (b.above_cloud_prob || 0) - (a.above_cloud_prob || 0);
-          if (probDiff !== 0) return probDiff;
-        }
-        if (hasAnyElevation) {
-          const elevDiff = (b.elevation_m || 0) - (a.elevation_m || 0);
-          if (elevDiff !== 0) return elevDiff;
-        }
-        return (a.name || '').localeCompare(b.name || '');
+    function rankedPeaks() {
+      return AboveDeckRank.sortPeaks(peaksInView, sortMode);
+    }
+
+    function updateSortPills() {
+      const subtitles = {
+        area: 'Oregon & Washington · taller peaks first, spread across areas',
+        tallest: 'Oregon & Washington · tallest mountains, one cluster at a time',
+        chance: 'Oregon & Washington · sunrise window, ranked by above-cloud probability',
+      };
+      const subtitle = document.getElementById('list-subtitle');
+      if (subtitle) subtitle.textContent = subtitles[sortMode] || subtitles.area;
+      document.querySelectorAll('.sort-pill').forEach((button) => {
+        const active = button.dataset.sort === sortMode;
+        button.className = active
+          ? 'sort-pill rounded-full bg-viridis-600 px-3 py-1 text-sm font-medium text-white shadow-sm'
+          : 'sort-pill rounded-full border border-viridis-600/15 bg-white px-3 py-1 text-sm text-slate-600 hover:bg-viridis-900/5';
       });
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      }[ch]));
+    }
+
+    function nearbyLabel(peak) {
+      const count = peak.nearbyCount || 0;
+      if (!count) return '';
+      const names = (peak.nearbyNames || []).map(escapeHtml);
+      const shown = names.slice(0, 3).join(', ');
+      const extra = names.length > 3 ? ` +${names.length - 3} more` : '';
+      const title = shown ? ` title="Also nearby: ${shown}${extra}"` : '';
+      const text = count === 1 ? '+1 nearby' : `+${count} nearby`;
+      return `<span${title}>${text}</span>`;
     }
 
     function peaksToGeoJSON(peaks) {
@@ -238,8 +313,11 @@
             state: peak.state,
             elevation_m: peak.elevation_m || 0,
             above_cloud_prob: peak.above_cloud_prob || 0,
+            pending: forecastsPending && !(peak.above_cloud_prob > 0) ? 1 : 0,
             inversion_strength: peak.inversion_strength || 'none',
             confidence: peak.confidence || 'low',
+            best_window_start: peak.best_window_start || '',
+            best_window_end: peak.best_window_end || '',
           },
         })),
       };
@@ -330,6 +408,9 @@
     const WAKE_ATTEMPTS = 3;
     let forecastRefreshInFlight = null;
     let forecastRefreshKey = '';
+    let forecastsPending = false;
+    let horizonPrefetchStarted = false;
+    let valleyForecastSpec = null;
 
     function fetchWithTimeout(url, timeoutMs, options = {}) {
       const controller = new AbortController();
@@ -403,18 +484,27 @@
       if (searching) {
         status.textContent = `${peaks.length} search result${peaks.length === 1 ? '' : 's'} — click to fly there`;
       } else {
-        const capped = peaks.length >= PEAKS_FETCH_CAP;
-        status.textContent = capped
-          ? `Showing ${peaks.length} peaks in view (capped at ${PEAKS_FETCH_CAP} — zoom in for denser areas)`
-          : `Showing ${peaks.length} peaks in view`;
+        const grouped = peaks.reduce((sum, peak) => sum + (peak.nearbyCount || 0), 0);
+        const capped = peaksInView.length >= PEAKS_FETCH_CAP;
+        if (grouped) {
+          const noun = grouped === 1 ? 'summit' : 'summits';
+          status.textContent = `Showing ${peaks.length} peaks · ${grouped} nearby ${noun} grouped${capped ? ' · zoom in for denser areas' : ''}`;
+        } else if (capped) {
+          status.textContent = `Showing ${peaks.length} peaks in view (capped at ${PEAKS_FETCH_CAP} — zoom in for denser areas)`;
+        } else {
+          status.textContent = `Showing ${peaks.length} peaks in view`;
+        }
       }
       list.appendChild(status);
 
       peaks.forEach((peak, index) => {
         const pct = Math.round((peak.above_cloud_prob || 0) * 100);
-        const color = pct > 0 ? probToColor(pct) : PEAK_DOT_COLOR;
+        const unknown = !searching && forecastsPending && pct <= 0;
+        const color = unknown ? '#94a3b8' : (pct > 0 ? probToColor(pct) : PEAK_DOT_COLOR);
         const rank = index + 1;
         const isBest = !searching && peak.id === bestPeakIdInView && pct > 0;
+        const sunrise = searching || unknown ? '' : formatSunriseWindow(peak.best_window_start, peak.best_window_end);
+        const strength = unknown ? '' : ` · ${strengthLabel(peak.inversion_strength)}`;
         const card = document.createElement('article');
         card.className = `rank-card overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm${selectedPeakId === peak.id ? ' active' : ''}`;
         card.dataset.peakId = String(peak.id);
@@ -424,11 +514,11 @@
             <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl font-bold" style="background:${color}22;color:${color}">${searching ? '◎' : rank}</span>
             <div class="flex-1 min-w-0">
               <h3 class="font-semibold text-viridis-900 truncate">${peak.name}</h3>
-              <p class="text-xs text-slate-500">${peak.state} · ${formatElevationFt(peak.elevation_m)}${searching ? '' : ` · ${strengthLabel(peak.inversion_strength)}`}${isBest ? ' · Best in view' : ''}</p>
+              <p class="text-xs text-slate-500">${peak.state} · ${formatElevationFt(peak.elevation_m)}${searching ? '' : strength}${sunrise ? ` · ${sunrise}` : ''}${!searching && peak.nearbyCount ? ` · ${nearbyLabel(peak)}` : ''}${isBest ? ' · Best in view' : ''}</p>
             </div>
             <div class="text-right shrink-0">${searching
               ? '<p class="text-xs font-medium text-viridis-700">Fly to</p>'
-              : `<p class="text-2xl font-bold" style="color:${color}">${pct}%</p>`}</div>
+              : `<p class="text-2xl font-bold" style="color:${color}">${unknown ? '…' : `${pct}%`}</p>`}</div>
           </div>`;
 
         card.addEventListener('mouseenter', () => {
@@ -447,6 +537,7 @@
       const color = pct > 0 ? probToColor(pct) : PEAK_DOT_COLOR;
       const strength = strengthLabel(peak.inversion_strength);
       const confidence = peak.confidence || 'low';
+      const sunrise = formatSunriseWindow(peak.best_window_start, peak.best_window_end);
       const isBest = peak.isBest || (peak.id != null && peak.id === bestPeakIdInView && pct > 0);
       if (peakPopup) peakPopup.remove();
       peakPopup = new maplibregl.Popup({ offset: 14, closeButton: true })
@@ -457,7 +548,7 @@
           `<strong style="font-size:0.95rem;color:#440154">${peak.name}</strong><br>` +
           `<span style="color:#64748b">${peak.state} · ${formatElevationFt(peak.elevation_m)}</span><br>` +
           `<span style="display:inline-block;margin-top:0.35rem;font-weight:700;color:${color}">${pct}% above cloud</span><br>` +
-          `<span style="color:#475569">${strength} · Confidence: ${confidence}</span>` +
+          `<span style="color:#475569">${strength}${sunrise ? ` · ${sunrise}` : ''} · Confidence: ${confidence}</span>` +
           `</div>`
         )
         .addTo(map);
@@ -505,12 +596,17 @@
               11, 6,
             ],
             'circle-color': [
-              'interpolate', ['linear'], ['get', 'above_cloud_prob'],
-              0, '#440154',
-              0.25, '#31688e',
-              0.5, '#35b779',
-              0.75, '#b5de2b',
-              1, '#fde725',
+              'case',
+              ['==', ['get', 'pending'], 1],
+              '#94a3b8',
+              [
+                'interpolate', ['linear'], ['get', 'above_cloud_prob'],
+                0, '#440154',
+                0.25, '#31688e',
+                0.5, '#35b779',
+                0.75, '#b5de2b',
+                1, '#fde725',
+              ],
             ],
             'circle-opacity': 0.9,
             'circle-stroke-width': 1,
@@ -569,22 +665,75 @@
       }
     }
 
-    async function refreshForecastsInBackground(bbox, fetchKey) {
-      if (forecastRefreshInFlight && forecastRefreshKey === fetchKey) {
+    async function loadValleyForecastSpec() {
+      if (valleyForecastSpec) return valleyForecastSpec;
+      const response = await fetchWithTimeout(`${apiBaseUrl}/predictions/anchors`, 20000);
+      if (!response.ok) throw new Error(`anchors ${response.status}`);
+      valleyForecastSpec = await response.json();
+      return valleyForecastSpec;
+    }
+
+    async function fetchHorizonWeather() {
+      const spec = await loadValleyForecastSpec();
+      const anchors = spec.anchors || [];
+      const start = localDateIso(0);
+      const end = localDateIso(Math.max(0, Number(spec.horizon_days || 4) - 1));
+      const params = new URLSearchParams({
+        latitude: anchors.map((anchor) => Number(anchor.lat).toFixed(4)).join(','),
+        longitude: anchors.map((anchor) => Number(anchor.lon).toFixed(4)).join(','),
+        hourly: (spec.hourly || []).join(','),
+        timezone: spec.timezone || 'UTC',
+        wind_speed_unit: spec.wind_speed_unit || 'ms',
+        temperature_unit: spec.temperature_unit || 'celsius',
+        start_date: start,
+        end_date: end,
+        models: spec.models || 'best_match',
+      });
+      const response = await fetchWithTimeout(
+        `https://api.open-meteo.com/v1/forecast?${params}`,
+        30000,
+      );
+      if (!response.ok) throw new Error(`open-meteo ${response.status}`);
+      return response.json();
+    }
+
+    async function postForecastRefresh(refreshUrl) {
+      try {
+        const locations = await fetchHorizonWeather();
+        const response = await fetchWithTimeout(refreshUrl, REFRESH_TIMEOUT_MS, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            locations,
+            fetched_at: new Date().toISOString(),
+          }),
+        });
+        if (response.ok || response.status === 422) return response;
+      } catch (error) {
+        // The browser could not reach Open-Meteo. The API can still try.
+      }
+      return fetchWithTimeout(refreshUrl, REFRESH_TIMEOUT_MS, { method: 'POST' });
+    }
+
+    async function refreshForecastsInBackground(bbox, fetchKey, { force = false, quiet = false } = {}) {
+      const flightKey = `${fetchKey}|${force ? 'force' : 'fill'}`;
+      if (forecastRefreshInFlight && forecastRefreshKey === flightKey) {
         return forecastRefreshInFlight;
       }
-      forecastRefreshKey = fetchKey;
-      updatePeakListStatus('Peaks loaded — updating forecasts…');
+      forecastRefreshKey = flightKey;
+      if (!quiet) updatePeakListStatus('Peaks loaded — updating forecasts…');
       forecastRefreshInFlight = (async () => {
         try {
-          const refreshUrl = `${apiBaseUrl}/predictions/refresh?bbox=${encodeURIComponent(bbox)}&date=${selectedDateIso()}&limit=40`;
-          const refreshResponse = await fetchWithTimeout(refreshUrl, REFRESH_TIMEOUT_MS, { method: 'POST' });
+          const refreshUrl = `${apiBaseUrl}/predictions/refresh?bbox=${encodeURIComponent(bbox)}&date=${selectedDateIso()}&limit=200${force ? '&force=true' : ''}`;
+          const refreshResponse = await postForecastRefresh(refreshUrl);
           if (!refreshResponse.ok) {
-            updatePeakListStatus(
-              refreshResponse.status === 502
-                ? 'Peaks loaded — weather service is busy. Try Refresh this area in a minute.'
-                : `Peaks loaded — forecast refresh failed (${refreshResponse.status}).`
-            );
+            if (!quiet && currentBboxKey() === fetchKey) {
+              updatePeakListStatus(
+                refreshResponse.status === 502
+                  ? 'Peaks loaded — weather service is busy. Try Refresh this area in a minute.'
+                  : `Peaks loaded — forecast refresh failed (${refreshResponse.status}).`
+              );
+            }
             return;
           }
           if (currentBboxKey() !== fetchKey) return;
@@ -594,18 +743,19 @@
           );
           if (!reload.ok || currentBboxKey() !== fetchKey) return;
           const payload = await reload.json();
-          peaksInView = sortPeaksForList(payload.peaks || []);
-          renderPeakList(peaksInView);
+          forecastsPending = !payload.forecasts_ready;
+          peaksInView = payload.peaks || [];
+          renderPeakList(rankedPeaks());
           setPeaksOnMap(peaksInView);
-          if (!payload.forecasts_ready) {
+          if (!payload.forecasts_ready && !quiet) {
             updatePeakListStatus('Peaks loaded — forecasts still updating. Try Refresh this area shortly.');
           }
         } catch (error) {
-          if (currentBboxKey() === fetchKey) {
+          if (!quiet && currentBboxKey() === fetchKey) {
             updatePeakListStatus('Peaks loaded — forecast update timed out. Try Refresh this area.');
           }
         } finally {
-          if (forecastRefreshKey === fetchKey) {
+          if (forecastRefreshKey === flightKey) {
             forecastRefreshInFlight = null;
           }
         }
@@ -613,7 +763,7 @@
       return forecastRefreshInFlight;
     }
 
-    async function fetchPeaksInView({ force = false, wake = false } = {}) {
+    async function fetchPeaksInView({ force = false, wake = false, refreshForecast = false } = {}) {
       const fetchKey = currentBboxKey();
       if (!force && fetchKey === lastFetchKey) return;
       lastFetchKey = fetchKey;
@@ -644,12 +794,16 @@
         }
 
         const payload = await response.json();
-        peaksInView = sortPeaksForList(payload.peaks || []);
-        renderPeakList(peaksInView);
+        forecastsPending = !payload.forecasts_ready;
+        peaksInView = payload.peaks || [];
+        renderPeakList(rankedPeaks());
         setPeaksOnMap(peaksInView);
 
-        if (!payload.forecasts_ready) {
-          refreshForecastsInBackground(bbox, fetchKey);
+        if (refreshForecast || forecastsPending) {
+          refreshForecastsInBackground(bbox, fetchKey, { force: refreshForecast });
+        } else if (!horizonPrefetchStarted) {
+          horizonPrefetchStarted = true;
+          refreshForecastsInBackground(bbox, fetchKey, { force: false, quiet: true });
         }
       } catch (error) {
         lastFetchKey = '';
@@ -662,7 +816,7 @@
 
     async function searchPeaks(query) {
       if (!query.trim()) {
-        renderPeakList(peaksInView);
+        renderPeakList(rankedPeaks());
         setPeaksOnMap(peaksInView);
         return;
       }
@@ -758,6 +912,8 @@
           above_cloud_prob: Number(props.above_cloud_prob) || 0,
           inversion_strength: props.inversion_strength || 'none',
           confidence: props.confidence || 'low',
+          best_window_start: props.best_window_start || null,
+          best_window_end: props.best_window_end || null,
           isBest: Number(props.id) === Number(bestPeakIdInView),
         };
         flyToPeak(peak);
@@ -784,15 +940,17 @@
     document.getElementById('refresh-area').addEventListener('click', async () => {
       lastFetchKey = '';
       forecastRefreshKey = '';
-      await fetchPeaksInView({ force: true, wake: true });
-      const bounds = map.getBounds();
-      const bbox = [
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ].join(',');
-      await refreshForecastsInBackground(bbox, currentBboxKey());
+      await fetchPeaksInView({ force: true, wake: true, refreshForecast: true });
+    });
+
+    document.querySelectorAll('.sort-pill').forEach((button) => {
+      button.addEventListener('click', () => {
+        sortMode = button.dataset.sort;
+        try { localStorage.setItem('abovedeck-sort', sortMode); } catch (error) { /* ignore */ }
+        updateSortPills();
+        if (document.getElementById('search-input').value.trim()) return;
+        renderPeakList(rankedPeaks());
+      });
     });
 
     document.querySelectorAll('.day-pill').forEach((button) => {
@@ -800,8 +958,98 @@
         selectedDayOffset = Number(button.dataset.dayOffset);
         updateDayPills();
         fetchPeaksInView({ force: true, wake: true });
+        if (cloudsOn) showCloudOverlay();
       });
     });
+
+    let cloudsOn = false;
+    let cloudRequest = 0;
+    try { cloudsOn = localStorage.getItem('abovedeck-clouds') === '1'; } catch (error) { cloudsOn = false; }
+
+    function setCloudToggle(state) {
+      const button = document.getElementById('cloud-toggle');
+      const on = state === 'on';
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      button.textContent = state === 'loading' ? 'Clouds…' : 'Clouds';
+      button.className = on
+        ? 'rounded-lg bg-viridis-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm'
+        : 'rounded-lg border border-viridis-600/20 px-3 py-1.5 text-sm font-medium text-viridis-700 hover:bg-viridis-900/5';
+      document.getElementById('cloud-legend').classList.toggle('hidden', !on);
+    }
+
+    async function showCloudOverlay() {
+      if (!map.isStyleLoaded()) {
+        map.once('idle', () => { if (cloudsOn) showCloudOverlay(); });
+        return;
+      }
+      const requestId = ++cloudRequest;
+      const date = selectedDateIso();
+      setCloudToggle('loading');
+      try {
+        const grid = AboveDeckClouds.gridPoints();
+        const params = new URLSearchParams({
+          latitude: grid.points.map((point) => point.lat).join(','),
+          longitude: grid.points.map((point) => point.lon).join(','),
+          hourly: 'cloud_cover,cloud_cover_low',
+          start_date: date,
+          end_date: date,
+          timezone: 'UTC',
+        });
+        const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+        if (!response.ok) throw new Error(`cloud forecast ${response.status}`);
+        const body = await response.json();
+        if (requestId !== cloudRequest) return;
+        const rows = Array.isArray(body) ? body : [body];
+        const field = AboveDeckClouds.fieldFromRows(rows);
+        const canvas = document.createElement('canvas');
+        const url = AboveDeckClouds.paintOnto(canvas, field);
+        if (map.getLayer('cloud-overlay')) map.removeLayer('cloud-overlay');
+        if (map.getSource('cloud-overlay')) map.removeSource('cloud-overlay');
+        map.addSource('cloud-overlay', {
+          type: 'image',
+          url,
+          coordinates: AboveDeckClouds.imageCoordinates(),
+        });
+        map.addLayer({
+          id: 'cloud-overlay',
+          type: 'raster',
+          source: 'cloud-overlay',
+          paint: { 'raster-opacity': 0.92, 'raster-fade-duration': 180 },
+        }, map.getLayer('selected-peak-halo') ? 'selected-peak-halo' : undefined);
+        cloudsOn = true;
+        try { localStorage.setItem('abovedeck-clouds', '1'); } catch (error) { /* ignore */ }
+        setCloudToggle('on');
+        document.getElementById('cloud-toggle').title = `Sunrise cloud cover for ${date}`;
+      } catch (error) {
+        if (requestId !== cloudRequest) return;
+        cloudsOn = false;
+        try { localStorage.setItem('abovedeck-clouds', '0'); } catch (storageError) { /* ignore */ }
+        setCloudToggle('off');
+        document.getElementById('cloud-toggle').title = 'Cloud map unavailable right now';
+      }
+    }
+
+    function hideCloudOverlay() {
+      cloudRequest += 1;
+      cloudsOn = false;
+      try { localStorage.setItem('abovedeck-clouds', '0'); } catch (error) { /* ignore */ }
+      if (map.getLayer('cloud-overlay')) map.setLayoutProperty('cloud-overlay', 'visibility', 'none');
+      setCloudToggle('off');
+      document.getElementById('cloud-toggle').title = 'Show sunrise cloud cover on the map';
+    }
+
+    document.getElementById('cloud-toggle').addEventListener('click', () => {
+      if (document.getElementById('cloud-toggle').textContent === 'Clouds…') return;
+      if (cloudsOn) hideCloudOverlay();
+      else {
+        cloudsOn = true;
+        showCloudOverlay();
+      }
+    });
+
+    if (cloudsOn) {
+      map.once('load', () => showCloudOverlay());
+    }
 
     let searchTimer;
     document.getElementById('search-input').addEventListener('input', (event) => {
@@ -810,6 +1058,7 @@
     });
 
     updateDayPills();
+    updateSortPills();
     window.addEventListener('resize', () => map.resize());
   </script>
 </body>
